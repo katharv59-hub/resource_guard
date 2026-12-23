@@ -7,6 +7,7 @@
 
 #include <gtk/gtk.h>
 #include "model.h"
+#include "space_view.h"
 
 typedef struct {
     GuiModel  *model;
@@ -29,6 +30,9 @@ typedef struct {
     GtkWidget *label_draft;
     GtkWidget *banner_oversized;
     GtkWidget *label_oversized;
+
+    /* Candidate Request-Space Visualization (M6.4.3+) */
+    SpaceView *space_view;
 
     /* Card 1: Diagnostic Exploration Summary */
     GtkWidget *card_summary;

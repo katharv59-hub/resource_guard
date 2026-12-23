@@ -1824,8 +1824,224 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     }
     printf("  -> OK: Cross-page synchronization and trace updates verified.\n");
 
-    /* CHECK 12/12: Page Removal, Dynamic Recreation & Observer Disposal */
-    printf("[CHECK 12/12] Testing dynamic page removal, recreation, and observer lifecycle...\n");
+    /* CHECK 12/13: 1D Request-Space Spectrum Visualization (M6.4.3) */
+    printf("[CHECK 12/13] Testing 1D spectrum visualization, hover/click, virtualized scroll, historical & oversized states...\n");
+
+    /* 12.1 Empty / No-data state */
+    gui_model_load_demo(model);
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    process_pending_events();
+    if (!ww->space_view || strcmp(space_view_get_badge_text(ww->space_view), "NO DATA") != 0 ||
+        space_controller_has_data(&ww->space_view->controller)) {
+        fprintf(stderr, "FAIL: Expected SpaceView NO DATA state on clean demo.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 12.2 2+ resources message */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    int req_3d_smoke[BANKER_MAX_RES] = {3, 3, 0};
+    if (gui_model_submit_request(model, 4, req_3d_smoke, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE on 3D demo rejection.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    process_pending_events();
+    const char *msg_2d = space_view_get_status_text(ww->space_view);
+    if (!msg_2d || !strstr(msg_2d, "not implemented yet")) {
+        fprintf(stderr, "FAIL: Expected 'not implemented yet' for 3D rejection, got '%s'.\n",
+                msg_2d ? msg_2d : "<null>");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 12.3 1-resource scenario: 9 candidates (0..8), 8 safe, 1 unsafe */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, 1);
+    gui_model_set_draft_total(model, 0, 10);
+    gui_model_set_draft_alloc(model, 0, 0, 0);
+    gui_model_set_draft_max(model, 0, 0, 9);
+    gui_model_set_draft_alloc(model, 1, 0, 2);
+    gui_model_set_draft_max(model, 1, 0, 3);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit 1-resource scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_1d_smoke[BANKER_MAX_RES] = {8};
+    if (gui_model_submit_request(model, 0, req_1d_smoke, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for 1-resource request [8].\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    for (int i = 0; i < 10; i++) {
+        process_pending_events();
+    }
+
+    if (strcmp(space_view_get_badge_text(ww->space_view), "1D SPECTRUM") != 0 ||
+        space_controller_get_dimension_count(&ww->space_view->controller) != 1 ||
+        ww->space_view->draw_count == 0) {
+        fprintf(stderr, "FAIL: 1D spectrum did not render cleanly (badge='%s', draws=%llu).\n",
+                space_view_get_badge_text(ww->space_view),
+                (unsigned long long)ww->space_view->draw_count);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    if (!space_view_hover_cell(ww->space_view, 7) ||
+        !strstr(space_view_get_readout_text(ww->space_view), "req=[7] SAFE") ||
+        !strstr(space_view_get_readout_text(ww->space_view), "Nearest Safe")) {
+        fprintf(stderr, "FAIL: Hover readout mismatch on 1D cell 7 (got '%s').\n",
+                space_view_get_readout_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    if (!space_view_select_cell(ww->space_view, 8) ||
+        !strstr(space_view_get_readout_text(ww->space_view), "req=[8] UNSAFE") ||
+        !strstr(space_view_get_readout_text(ww->space_view), "Rejected")) {
+        fprintf(stderr, "FAIL: Click selection readout mismatch on 1D cell 8 (got '%s').\n",
+                space_view_get_readout_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 12.4 Historical label + Re-evaluation refresh */
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_total(model, 0, 11);
+    gui_model_set_draft_max(model, 0, 0, 10);
+    gui_model_set_draft_max(model, 1, 0, 4);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit 1D draft for historical/reeval check.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    process_pending_events();
+    if (strcmp(space_view_get_badge_text(ww->space_view), "1D SPECTRUM (HISTORICAL)") != 0) {
+        fprintf(stderr, "FAIL: Expected 1D SPECTRUM (HISTORICAL), got '%s'.\n",
+                space_view_get_badge_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    g_signal_emit_by_name(ww->btn_reevaluate, "clicked");
+    for (int i = 0; i < 10; i++) {
+        process_pending_events();
+    }
+    if (strcmp(space_view_get_badge_text(ww->space_view), "1D SPECTRUM") != 0 ||
+        ww->space_view->last_visible_last != 9) {
+        fprintf(stderr, "FAIL: Re-evaluation did not refresh 1D spectrum (badge='%s', last=%d).\n",
+                space_view_get_badge_text(ww->space_view), ww->space_view->last_visible_last);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 12.5 100,000-cell virtualized scroll (viewport-bounded widget, only visible cells drawn) */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_total(model, 0, 100000);
+    gui_model_set_draft_alloc(model, 0, 0, 0);
+    gui_model_set_draft_max(model, 0, 0, 100000);
+    gui_model_set_draft_alloc(model, 1, 0, 1);
+    gui_model_set_draft_max(model, 1, 0, 100000);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit 100k 1-resource scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_100k[BANKER_MAX_RES] = {99999};
+    if (gui_model_submit_request(model, 0, req_100k, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for 100k 1-resource request.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    for (int i = 0; i < 10; i++) {
+        process_pending_events();
+    }
+    int da_w = gtk_widget_get_width(ww->space_view->drawing_area);
+    int vis_count_0 = ww->space_view->last_visible_last - ww->space_view->last_visible_first + 1;
+    if (da_w <= 0 || da_w >= 2000 || vis_count_0 <= 0 || vis_count_0 > 200 ||
+        !gtk_widget_get_visible(ww->space_view->scrollbar)) {
+        fprintf(stderr, "FAIL: 100k virtualized scroll violated bounds (da_w=%d, vis=%d, sb=%d).\n",
+                da_w, vis_count_0, gtk_widget_get_visible(ww->space_view->scrollbar));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    space_view_scroll_to(ww->space_view, 50000.0);
+    for (int i = 0; i < 10; i++) {
+        process_pending_events();
+    }
+    int vis_count_mid = ww->space_view->last_visible_last - ww->space_view->last_visible_first + 1;
+    if (ww->space_view->last_visible_first <= 1000 || vis_count_mid <= 0 || vis_count_mid > 200) {
+        fprintf(stderr, "FAIL: 100k scrolled visible range unexpected (first=%d, last=%d).\n",
+                ww->space_view->last_visible_first, ww->space_view->last_visible_last);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 12.6 Oversized 1-resource state (>100,000) */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_total(model, 0, 100001);
+    gui_model_set_draft_max(model, 0, 0, 100001);
+    gui_model_set_draft_max(model, 1, 0, 100001);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit 100,001 oversized 1-resource scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_over[BANKER_MAX_RES] = {100000};
+    if (gui_model_submit_request(model, 0, req_over, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for 100,001 oversized 1-resource request.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    for (int i = 0; i < 10; i++) {
+        process_pending_events();
+    }
+    if (strcmp(space_view_get_badge_text(ww->space_view), "OVERSIZED (>100k)") != 0 ||
+        space_controller_has_data(&ww->space_view->controller)) {
+        fprintf(stderr, "FAIL: Expected OVERSIZED (>100k) state with no data, got '%s'.\n",
+                space_view_get_badge_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    printf("  -> OK: 1D spectrum, hover/click readout, 100k virtualized scroll, historical, reeval, and oversized states verified.\n");
+
+    /* CHECK 13/13: Page Removal, Dynamic Recreation & Observer Disposal */
+    printf("[CHECK 13/13] Testing dynamic page removal, recreation, and observer lifecycle...\n");
 
     /* Ensure demo baseline is active */
     gui_model_load_demo(model);

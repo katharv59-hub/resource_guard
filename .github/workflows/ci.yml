@@ -185,3 +185,78 @@ jobs:
           name: gtk4-app-screenshot
           path: screenshot.png
           if-no-files-found: error
+
+      - name: Capture 1D Spectrum Screenshot
+        run: |
+          xvfb-run -s "-screen 0 1280x800x24" bash -c '
+            set -e
+            openbox &
+            OB_PID=$!
+            sleep 1
+
+            GDK_BACKEND=x11 GSK_RENDERER=cairo ./resourceguard_gui --demo-1d-spectrum &
+            GUI_PID=$!
+            sleep 3
+
+            if ! kill -0 $GUI_PID 2>/dev/null; then
+              echo "ERROR: resourceguard_gui --demo-1d-spectrum crashed or exited unexpectedly!"
+              exit 1
+            fi
+
+            scrot -z spectrum.png
+
+            kill -TERM $GUI_PID 2>/dev/null || true
+            wait $GUI_PID 2>/dev/null || true
+            kill -TERM $OB_PID 2>/dev/null || true
+          '
+
+      - name: Validate 1D Spectrum Screenshot
+        run: |
+          python3 -c "
+          import sys, os
+          from PIL import Image
+
+          target = 'spectrum.png'
+          if not os.path.exists(target):
+              print(f'FAILURE: {target} was not generated.')
+              sys.exit(1)
+
+          size = os.path.getsize(target)
+          print(f'Inspecting {target}: file size = {size} bytes')
+          if size < 1000:
+              print(f'FAILURE: {target} is suspiciously small ({size} bytes).')
+              sys.exit(1)
+
+          img = Image.open(target).convert('RGB')
+          colors = img.getcolors(maxcolors=200000)
+          n_colors = len(colors) if colors else 200000
+          print(f'Dimensions: {img.size}, Unique colors: {n_colors}')
+          if n_colors < 15:
+              print(f'FAILURE: {target} lacks visual structure ({n_colors} colors).')
+              sys.exit(1)
+
+          # Verify emerald safe pixels (G > R + 30 and G > 120) and rose/amber unsafe/rejected pixels (R > B + 30 and R > 120)
+          has_safe_green = False
+          has_unsafe_warm = False
+          for (r, g, b) in img.getdata():
+              if g > 120 and g > r + 30:
+                  has_safe_green = True
+              if r > 120 and r > b + 30:
+                  has_unsafe_warm = True
+              if has_safe_green and has_unsafe_warm:
+                  break
+
+          if not has_safe_green or not has_unsafe_warm:
+              print(f'FAILURE: Spectrum screenshot missing expected safe/unsafe colors (safe={has_safe_green}, warm={has_unsafe_warm}).')
+              sys.exit(1)
+
+          print(f'VALIDATION SUCCESS: {target} contains rendered 1D spectrum (safe={has_safe_green}, warm={has_unsafe_warm}, {n_colors} colors).')
+          "
+
+      - name: Upload 1D Spectrum Screenshot
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: gtk4-1d-spectrum-screenshot
+          path: spectrum.png
+          if-no-files-found: error

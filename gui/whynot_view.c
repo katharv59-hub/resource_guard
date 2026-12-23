@@ -103,6 +103,7 @@ static void whynot_refresh(WhynotWidgets *w) {
     if (!w || !w->model) return;
 
     if (!w->model->is_loaded || !gui_model_has_why_not(w->model)) {
+        space_view_refresh(w->space_view, w->model);
         gtk_widget_set_visible(w->empty_box, TRUE);
         gtk_widget_set_visible(w->content_box, FALSE);
         return;
@@ -114,6 +115,7 @@ static void whynot_refresh(WhynotWidgets *w) {
     /* Retrieve context and ensure analysis has been run */
     GuiWhyNotContext ctx;
     if (!gui_model_get_why_not_context(w->model, &ctx)) {
+        space_view_refresh(w->space_view, w->model);
         gtk_widget_set_visible(w->empty_box, TRUE);
         gtk_widget_set_visible(w->content_box, FALSE);
         return;
@@ -123,6 +125,8 @@ static void whynot_refresh(WhynotWidgets *w) {
         gui_model_run_why_not(w->model, NULL, NULL);
         gui_model_get_why_not_context(w->model, &ctx);
     }
+
+    space_view_refresh(w->space_view, w->model);
 
     /* 1. Header Badges */
     char buf[512];
@@ -644,6 +648,10 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
     gtk_label_set_xalign(GTK_LABEL(w->label_oversized), 0.0f);
     gtk_box_append(GTK_BOX(w->banner_oversized), w->label_oversized);
     gtk_box_append(GTK_BOX(w->content_box), w->banner_oversized);
+
+    /* Candidate Request-Space Visualization Card (mounted above summary for immediate visibility) */
+    w->space_view = space_view_create();
+    gtk_box_append(GTK_BOX(w->content_box), space_view_get_widget(w->space_view));
 
     /* Card 1: Diagnostic Exploration Summary */
     w->card_summary = make_card("Diagnostic Exploration Summary",
