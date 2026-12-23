@@ -3,7 +3,7 @@
 ### A Banker's Algorithm deadlock-avoidance simulator, with a GUI and a testable C engine
 
 [![Language](https://img.shields.io/badge/language-C11-blue.svg)](https://en.cppreference.com/w/c)
-[![GUI](https://img.shields.io/badge/GUI-GTK4-4A86CF.svg)](https://www.gtk.org/)
+[![GUI](https://img.shields.io/badge/GUI-GTK%204.16%2B-4A86CF.svg)](https://www.gtk.org/)
 [![Platform](https://img.shields.io/badge/platform-Linux-FCC624.svg)](https://www.kernel.org/)
 [![Status](https://img.shields.io/badge/status-in%20development-orange.svg)](#project-status)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](#license)
@@ -17,9 +17,7 @@ It is built as two separate layers:
 
 1. **`engine/`** : a pure-C library with no GTK dependency. It implements validation, the safety algorithm, the
    request algorithm, rollback, and a step-by-step **trace**. It is unit-tested on its own.
-2. **`gui/`** : a GTK4 front end that only *displays* what the engine returns. It never decides anything itself.
-
-> **Screenshots / demo GIF:** _add after the dashboard is wired to the engine (see roadmap, Phase 4)._
+2. **`gui/`** : a GTK4 (**GTK 4.16 or newer**) front end and pure-C11 `GuiModel` controller that only *displays* what the engine returns. It never decides anything itself.
 
 ---
 
@@ -30,11 +28,11 @@ It is built as two separate layers:
 | Engine: validation, safety algorithm, request + rollback, release, trace (`engine/`) | **Done** |
 | Why-not request-space analysis (`engine/`) | **Done**: bounded exhaustive search, safe-region visitor, nearest alternative |
 | Scenario file loader | **Done** |
-| Unit + property tests (`make test`) | **Done**: 24,092 checks, 0 failures in this revision |
+| Unit + property tests (`make test`, `make test_model`) | **Done**: `test_banker` and `test_model` pass in CI |
 | Terminal front end (`banker_cli`) | **Done**: includes `why` command |
-| GTK4 GUI (`gui/`) | Next: not started in this repository |
-| pthread concurrency demonstration | Planned next advanced feature |
-| Step-by-step visualiser, history, advanced extensions | Planned |
+| GTK4 GUI (`gui/`, requires GTK 4.16+) | **Done (Core Pages)** / **M6 Phase 4 in progress**: Dashboard, System Resources, Safety Analysis, Request Simulator, Why-not Intelligence, and Xvfb smoke test (`make gui`, `make test_gui`) |
+| `pthread` concurrency simulation (`engine/threading.c`) | **Engine & tests done (`make test_threads`)**: safe mutex vs split TOCTOU mode; Concurrency Lab GUI page is a Milestone 7 placeholder |
+| Event History & M6.4 candidate-space map | **In progress / Planned**: Event History GUI page is a Milestone 7 placeholder; M6 Phase 4 request-space map is under active implementation |
 
 Everything the GUI will show must come from the engine. Nothing in this repository is hard-coded for display.
 
@@ -311,17 +309,19 @@ test of an error (see `tests/scenarios/`).
 - **Why-not analysis:** bounded exhaustive request-space search, safe/unsafe counts, per-resource safe boundary,
   nearest safe alternative, component-wise maximum check, and callback for map rendering
 - Scenario files; terminal front end (`banker_cli`) with `show`, `safe`, `trace`, `request`, `why`, `release`, `reset`
+- **GTK4 GUI (GTK 4.16+):**
+  - **Dashboard:** `n`, `m`, `Available`, current safe/unsafe status, quick demo/reset controls
+  - **System Resources editor:** editable `Total`, `Available`, `Max`, `Allocation`; live `Need`; validation messages
+  - **Safety Analysis:** interactive step-by-step replay (`Work`, `Finish`, process selection, or stuck step)
+  - **Request Simulator:** choose process, enter vector, see outcome and trace, commit or roll back
+  - **Why-not Intelligence:** snapshot-pinned diagnostic summary, nearest safe alternative, component-wise max, re-evaluation
+- **Concurrency engine (`engine/threading.c`):** POSIX threads safe vs TOCTOU race simulation (`make test_threads`)
 
-### Planned
+### Planned / In Progress
 
-- **Dashboard:** `n`, `m`, `Available`, current safe/unsafe status, recent decisions
-- **System editor:** editable `Total`, `Available`, `Max`, `Allocation`; live `Need`; validation messages
-- **Safety analysis:** run the algorithm, show a safe sequence or the reason none exists
-- **Request simulator:** choose process, enter vector, see the check-by-check outcome, commit or roll back
-- **Step-by-step visualiser:** `Work`, `Finish`, current candidate, resources returning, sequence forming
-- **Request history:** process, vector, outcome (`GRANTED`, `WAIT`, `INVALID`, `DENIED_UNSAFE`), timestamp
-- **Scenario files:** load/save a system state as JSON or CSV so any test case is one click to reproduce
-- **Release action:** a process releases some or all of its resources (see extensions)
+- **Candidate request-space map (M6 Phase 4):** 1D spectrum, 2D heatmap, and 3D+ slice view over `banker_why_not()` visitor results
+- **Concurrency Lab & Event History GUI pages:** placeholder pages in `gui/pages.c` scheduled for Milestone 7
+- **Scenario export:** save/export system state and history as JSON or CSV
 
 ---
 
@@ -330,15 +330,18 @@ test of an error (see `tests/scenarios/`).
 ```text
 resourceguard/
 ├── engine/
-│   ├── banker.h / banker.c   # validation, safety, request, rollback, release, trace
-│   └── scenario.c            # scenario file loader
-├── cli/main.c                # terminal front end on the engine
+│   ├── banker.h / banker.c      # validation, safety, request, rollback, release, trace, why-not
+│   ├── scenario.c               # scenario file loader
+│   └── threading.h / .c         # POSIX thread safe vs TOCTOU concurrency simulation
+├── cli/main.c                   # terminal front end on the engine
 ├── tests/
-│   ├── test_banker.c         # vectors T1-T14, brute-force cross-check, rollback properties
-│   └── scenarios/            # demo.txt and deliberate invalid/unsafe states
-├── gui/                      # (planned) GTK4 front end
-├── legacy/                   # put the original terminal program here for reference
-├── docs/                     # screenshots, report
+│   ├── test_banker.c            # vectors T1-T15, brute-force cross-check, rollback properties
+│   ├── test_model.c             # pure-C11 GuiModel unit tests
+│   ├── test_threading.c         # POSIX thread safe vs TOCTOU tests
+│   └── scenarios/               # demo.txt and deliberate invalid/unsafe states
+├── gui/                         # GTK4 (4.16+) front end, GuiModel controller, Xvfb smoke test
+├── legacy/                      # original terminal program for reference
+├── docs/                        # implementation plan, handoff notes, report
 ├── .github/workflows/ci.yml
 ├── .gitignore  LICENSE  Makefile  README.md
 ```
@@ -374,19 +377,27 @@ make demo       # interactive CLI on the classic example
 make clean
 ```
 
-**GUI (when added):** GTK4 development files.
+**GUI:** GTK4 development files (**GTK 4.16 or newer** required; Linux) and `xvfb-run` for headless smoke testing.
 
 ```bash
 sudo dnf install gcc make pkgconf-pkg-config gtk4-devel      # Fedora
-sudo apt install build-essential pkg-config libgtk-4-dev     # Debian / Ubuntu
+sudo apt install build-essential pkg-config libgtk-4-dev     # Debian / Ubuntu (26.04 provides GTK 4.16+)
 sudo pacman -S base-devel gtk4                               # Arch
+```
+
+```bash
+make test_model     # pure-C11 GuiModel tests (no GTK required)
+make test_threads   # POSIX thread concurrency simulation tests (Linux)
+make gui            # builds resourceguard_gui (requires GTK 4.16+)
+make test_gui       # runs --smoke-test under Xvfb
 ```
 
 The Makefile is in the repository root. Its recipe lines use real TAB characters; if you copy a Makefile from
 somewhere and `make` says "missing separator", that is why.
 
-**GUI notes for later.** Embed the CSS with `glib-compile-resources` instead of loading a relative path, and use a
-reverse-DNS application ID such as `io.github.<your-username>.ResourceGuard`.
+**GUI notes.** `gui/style.c` applies the dark CSS theme programmatically, `gui/app.c` uses the reverse-DNS
+application ID `io.github.katharv59.resourceguard`, and `GuiModel` is single-threaded (used from the GTK main thread
+only in the GUI).
 
 ---
 
@@ -466,12 +477,9 @@ because the nearest alternative minimises changes, while the component-wise maxi
 
 ## Testing strategy
 
-**Status:** the engine, request-space analysis, scenario files, and deterministic property tests are implemented.
-The random test runs 5,000 seeded random systems, compares the safety engine against a brute-force permutation oracle,
-and checks rollback with `memcmp`. This revision passes `make test` with 24,092 checks and passes a standalone
-UndefinedBehaviorSanitizer run. AddressSanitizer could not reserve its shadow memory in the current build environment;
-re-run `make sanitize` on a normal Fedora/Linux development host or in CI. The CI workflow is present but still needs
-a green run on GitHub.
+**Status:** the engine, request-space analysis, `GuiModel`, core GTK 4.16+ GUI pages, `engine/threading.c`,
+scenario files, and test suites (`test_banker`, `test_model`, `test_threading`, and the Xvfb `--smoke-test`) are
+implemented. GitHub Actions CI runs on `ubuntu-26.04` (see `.github/workflows/ci.yml`).
 
 1. **Assert validity, not just equality.** Write a tiny independent checker `sequence_is_valid(state, seq)` that replays
    a returned sequence and confirms each process's `Need` fits the running `Work`. Then assert `banker_is_safe()`
@@ -487,14 +495,14 @@ a green run on GitHub.
 7. **Scenario files.** Store each T-case as a JSON file in `tests/scenarios/` so the CLI, tests, and GUI load the same data.
 8. **CI.** A GitHub Actions workflow that runs `make test` and `make sanitize` on every push.
 
-Minimal CI:
+Minimal CI example:
 
 ```yaml
 name: ci
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libgtk-4-dev
@@ -561,20 +569,21 @@ Pick two or three. Each is something a plain Banker's demo does not have, and ea
 - [x] CLI front end
 - [ ] First green CI run on GitHub
 
-**Phase 3: GUI wiring**
-- [ ] GTK4 window, sidebar, page switching
-- [ ] Dashboard fed by the engine
-- [ ] System editor with validation messages
-- [ ] Request simulator page
+**Phase 3: GUI wiring (GTK 4.16+)**
+- [x] GTK4 window, sidebar, page switching
+- [x] Dashboard fed by the engine
+- [x] System editor with validation messages
+- [x] Request simulator page
 
-**Phase 4: Visualisation**
-- [ ] Step-by-step replay from `Trace`
-- [ ] "Why unsafe" panel
-- [ ] Request history
-- [ ] Embedded CSS via `glib-compile-resources`
+**Phase 4: Visualisation & Diagnostics**
+- [x] Step-by-step replay from `Trace`
+- [x] "Why unsafe" diagnostic panel (`gui/whynot_view.c`)
+- [ ] Candidate request-space visualization (`M6.4.1`–`M6.4.7`)
+- [ ] Request / Event history page (Milestone 7 placeholder)
 
 **Phase 5: Advanced (choose one or two)**
-- [ ] Multi-threaded mode (`pthread` + transaction-level mutex; controlled TOCTOU demonstration)
+- [x] Multi-threaded engine (`engine/threading.c` — `pthread` + transaction-level mutex; controlled TOCTOU demonstration)
+- [ ] Live Concurrency Lab GUI page (Milestone 7 placeholder)
 - [ ] Complexity / cache performance study
 - [ ] Process lifecycle (arrive, finish) and deadlock-detection mode
 - [ ] Resource-allocation graph view
