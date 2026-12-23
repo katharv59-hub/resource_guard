@@ -31,16 +31,13 @@ The runtime `owning_thread` guard, `fprintf(stderr, ...)`/`SIGPIPE` diagnostic c
    - 2D view (`m == 2`),
    - 2D slice (`m >= 3`) with chosen X and Y axes and all other dimensions pinned.
    - Reports whether the rejected request, nearest safe request, and component-wise maximum fall inside the active slice, preserving `componentwise_max_is_safe` (the combined maximum may be unsafe).
-6. **Draw-Completion & Acknowledgement Semantics (Later Widget Milestones)**:
-   - Software tracks successful Cairo draw completion (`last_draw_completed_seq`, `pending_draw_seq`) and `GuiModel` capture-failure acknowledgement (`acknowledged: false -> true`) without claiming compositor scanout or human perception.
-   - Rendering failures and genuine acknowledgement rejections preserve `pending_draw_seq` for retry; obsolete sequences clear obsolete staging safely.
 
 ---
 
 ## 3. Milestones (M6.4.1 — M6.4.7)
 
 1. **M6.4.1 — Data Model & Layout Engine**: `gui/space_model.h`, `gui/space_model.c`, `tests/test_space_model.c`, `Makefile` target, and CI step. No widgets or drawing yet.
-2. **M6.4.2 — Refresh & State Controller**: Widget-model controller, swap-first result replacement, and failure/acknowledgement lifecycle.
+2. **M6.4.2 — Refresh & State Controller**: Pure-C11 `SpaceController` (`gui/space_controller.h`, `gui/space_controller.c`) owning `SpaceModel` and active slice, swap-first refresh, axis/pin persistence across refreshes, and historical/cleared state tracking.
 3. **M6.4.3 — 1D Spectrum**: 1D Cairo rendering.
 4. **M6.4.4 — 2D Heatmap**: 2D grid rendering and hover hit-testing.
 5. **M6.4.5 — 3D+ Slicing**: Slice navigation controls and pinned-dimension selectors.

@@ -61,6 +61,6 @@
 ## 4. What Is Next
 
 1. Verify green GitHub Actions CI run on `feature/m6-phase4-visualization` (`ubuntu-26.04`) covering all targets including `make test_space_model`, sanitizers, `make test_threads`, `make gui`, and Xvfb smoke test.
-2. **M6.4.2**: Build widget/controller refresh lifecycle connecting `SpaceModel` to `SpaceVizWidget` (swap-first replacement and failure/acknowledgement tracking).
+2. **M6.4.2**: Build pure-C11 `SpaceController` (`gui/space_controller.h`, `gui/space_controller.c`) owning `SpaceModel` and active slice, swap-first refresh, axis/pin persistence with bound clamping, and historical/cleared state tracking.
 3. **M6.4.3 — M6.4.6**: Implement 1D spectrum, 2D heatmap, 3D+ slice controls, and GTK/Cairo integration in `gui/whynot_view.c`.
 4. **M6.4.7**: Benchmark (`bench_whynot`) across `WL-01`..`WL-12` (Cairo rendering UNMEASURED).
