@@ -87,7 +87,7 @@ test_space_controller_asan: tests/test_space_controller.c gui/space_controller.c
 gui: $(GUI_BIN)
 
 $(GUI_BIN): $(GUI_SRCS) $(GUI_HDRS) $(ENGINE) $(THREAD) $(HDRS) $(THDR)
-	$(CC) $(CFLAGS) $(GTK_CFLAGS) -pthread $(GUI_SRCS) $(ENGINE) $(THREAD) $(GTK_LIBS) -o $@
+	$(CC) $(CFLAGS) $(GTK_CFLAGS) -pthread $(GUI_SRCS) $(ENGINE) $(THREAD) $(GTK_LIBS) -lm -o $@
 
 test_gui: $(GUI_BIN)
 	xvfb-run -s "-screen 0 1280x800x24" ./$(GUI_BIN) --smoke-test

@@ -616,7 +616,7 @@ SpaceView *space_view_create(void) {
     gtk_widget_set_hexpand(sv->drawing_area, TRUE);
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sv->drawing_area), SPACE_VIEW_CANVAS_H);
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(sv->drawing_area), space_view_on_draw, sv, NULL);
-    gtk_drawing_area_set_resize_func(GTK_DRAWING_AREA(sv->drawing_area), on_drawing_area_resize, sv, NULL);
+    g_signal_connect(sv->drawing_area, "resize", G_CALLBACK(on_drawing_area_resize), sv);
 
     GtkEventController *motion = gtk_event_controller_motion_new();
     g_signal_connect(motion, "motion", G_CALLBACK(on_motion), sv);
