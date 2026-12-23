@@ -2018,8 +2018,8 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         g_object_unref(app);
         return 1;
     }
-    int req_over[BANKER_MAX_RES] = {100000};
-    if (gui_model_submit_request(model, 0, req_over, NULL) != REQ_DENIED_UNSAFE) {
+    int req_1d_over[BANKER_MAX_RES] = {100000};
+    if (gui_model_submit_request(model, 0, req_1d_over, NULL) != REQ_DENIED_UNSAFE) {
         fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for 100,001 oversized 1-resource request.\n");
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
