@@ -27,6 +27,18 @@ static void process_pending_events(void) {
     }
 }
 
+static bool wait_for_space_view_draw(SpaceView *sv, uint64_t prev_draws) {
+    if (!sv) return false;
+    for (int i = 0; i < 120; i++) {
+        process_pending_events();
+        if (sv->draw_count > prev_draws) {
+            return true;
+        }
+        g_usleep(5000);
+    }
+    return sv->draw_count > prev_draws;
+}
+
 int gui_smoke_test_main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
@@ -1885,13 +1897,12 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
     gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
-    for (int i = 0; i < 10; i++) {
-        process_pending_events();
-    }
+    uint64_t draws_before_1d = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_before_1d);
 
     if (strcmp(space_view_get_badge_text(ww->space_view), "1D SPECTRUM") != 0 ||
         space_controller_get_dimension_count(&ww->space_view->controller) != 1 ||
-        ww->space_view->draw_count == 0) {
+        ww->space_view->draw_count <= draws_before_1d) {
         fprintf(stderr, "FAIL: 1D spectrum did not render cleanly (badge='%s', draws=%llu).\n",
                 space_view_get_badge_text(ww->space_view),
                 (unsigned long long)ww->space_view->draw_count);
@@ -1941,10 +1952,9 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
 
+    uint64_t draws_before_reeval = ww->space_view->draw_count;
     g_signal_emit_by_name(ww->btn_reevaluate, "clicked");
-    for (int i = 0; i < 10; i++) {
-        process_pending_events();
-    }
+    wait_for_space_view_draw(ww->space_view, draws_before_reeval);
     if (strcmp(space_view_get_badge_text(ww->space_view), "1D SPECTRUM") != 0 ||
         ww->space_view->last_visible_last != 9) {
         fprintf(stderr, "FAIL: Re-evaluation did not refresh 1D spectrum (badge='%s', last=%d).\n",
@@ -1978,9 +1988,8 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
     gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
-    for (int i = 0; i < 10; i++) {
-        process_pending_events();
-    }
+    uint64_t draws_before_100k = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_before_100k);
     int da_w = gtk_widget_get_width(ww->space_view->drawing_area);
     int vis_count_0 = ww->space_view->last_visible_last - ww->space_view->last_visible_first + 1;
     if (da_w <= 0 || da_w >= 2000 || vis_count_0 <= 0 || vis_count_0 > 200 ||
@@ -1991,10 +2000,9 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         g_object_unref(app);
         return 1;
     }
+    uint64_t draws_before_scroll = ww->space_view->draw_count;
     space_view_scroll_to(ww->space_view, 50000.0);
-    for (int i = 0; i < 10; i++) {
-        process_pending_events();
-    }
+    wait_for_space_view_draw(ww->space_view, draws_before_scroll);
     int vis_count_mid = ww->space_view->last_visible_last - ww->space_view->last_visible_first + 1;
     if (ww->space_view->last_visible_first <= 1000 || vis_count_mid <= 0 || vis_count_mid > 200) {
         fprintf(stderr, "FAIL: 100k scrolled visible range unexpected (first=%d, last=%d).\n",
