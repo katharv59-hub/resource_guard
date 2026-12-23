@@ -135,6 +135,20 @@ bool space_controller_sync_model_state(SpaceController *sc, const GuiModel *m) {
     if (!sc->model || !sc->model->has_data) {
         return false;
     }
+
+    GuiWhyNotContext ctx;
+    if (!gui_model_get_why_not_context(m, &ctx) ||
+        ctx.pid != sc->model->pid ||
+        ctx.snapshot_state.m != sc->model->m ||
+        ctx.state_version != sc->model->state_version ||
+        memcmp(ctx.request, sc->model->rejected_request,
+               (size_t)sc->model->m * sizeof(int)) != 0) {
+        /* Context was replaced or re-evaluated: clear stale controller data
+         * and signal caller that a full refresh is needed. */
+        space_controller_clear(sc);
+        return false;
+    }
+
     sc->is_historical = gui_model_is_why_not_stale(m);
     return true;
 }
@@ -168,11 +182,19 @@ bool space_controller_set_axes(SpaceController *sc, int axis_x, int axis_y) {
     SpaceSliceSpec candidate = sc->slice;
     candidate.axis_x = axis_x;
     candidate.axis_y = axis_y;
-    if (axis_x >= 0 && axis_x < sc->model->m) {
-        candidate.pinned[axis_x] = 0;
-    }
-    if (axis_y >= 0 && axis_y < sc->model->m) {
-        candidate.pinned[axis_y] = 0;
+    for (int j = 0; j < sc->model->m; j++) {
+        if (j == axis_x || j == axis_y) {
+            candidate.pinned[j] = 0;
+        } else if (j == sc->slice.axis_x || j == sc->slice.axis_y) {
+            /* Dimension turned from an axis into a pinned dimension:
+             * pin to the rejected request coordinate clamped to [0, search_bound[j]]. */
+            int p = sc->model->rejected_request[j];
+            if (p < 0) p = 0;
+            if (p > sc->model->report.search_bound[j]) {
+                p = sc->model->report.search_bound[j];
+            }
+            candidate.pinned[j] = p;
+        }
     }
     if (!space_model_validate_slice(sc->model, &candidate)) {
         return false;

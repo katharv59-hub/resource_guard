@@ -277,10 +277,20 @@ static void test_slice_changes_no_engine_rerun_and_invalid_rejected(void) {
     m.why_context.analyzed = false;
 
     assert(space_controller_set_axes(&sc, 1, 2));
-    assert(space_controller_set_pin(&sc, 0, 3));
     assert(!m.why_context.analyzed);
 
+    /* Turning old axis 0 into a pinned dimension must pin it to rejected_request[0] (3), not 0 */
     SpaceSliceSpec expected;
+    assert(space_controller_get_slice(&sc, &expected));
+    assert(expected.axis_x == 1 && expected.axis_y == 2 && expected.pinned[0] == 3);
+
+    /* Switching axes back to (0, 1) pins dimension 2 to rejected_request[2] (0) */
+    assert(space_controller_set_axes(&sc, 0, 1));
+    assert(space_controller_get_slice(&sc, &expected));
+    assert(expected.axis_x == 0 && expected.axis_y == 1 && expected.pinned[2] == 0);
+
+    /* Switch back to (1, 2) and restore pin 0 == 3 */
+    assert(space_controller_set_axes(&sc, 1, 2));
     assert(space_controller_get_slice(&sc, &expected));
     assert(expected.axis_x == 1 && expected.axis_y == 2 && expected.pinned[0] == 3);
 
@@ -357,6 +367,43 @@ static void test_historical_and_clear_on_context_cleared(void) {
     assert(!space_controller_sync_model_state(&sc, &m));
     assert(!space_controller_has_data(&sc));
     assert(!space_controller_is_historical(&sc));
+
+    /* Second rejection replaces why-not context -> sync must clear data and report refresh needed */
+    assert(gui_model_submit_request(&m, 4, req_demo, NULL) == REQ_DENIED_UNSAFE);
+    assert(space_controller_refresh(&sc, &m) == SPACE_MODEL_OK);
+    assert(space_controller_has_data(&sc));
+
+    int req_second[BANKER_MAX_RES] = {3, 3, 1};
+    assert(gui_model_submit_request(&m, 0, req_second, NULL) == REQ_DENIED_UNSAFE);
+    assert(!space_controller_sync_model_state(&sc, &m));
+    assert(!space_controller_has_data(&sc));
+
+    /* Successful re-evaluation updates context state_version -> sync must clear data and report refresh needed */
+    gui_model_load_demo(&m);
+    assert(gui_model_submit_request(&m, 4, req_demo, NULL) == REQ_DENIED_UNSAFE);
+    assert(space_controller_refresh(&sc, &m) == SPACE_MODEL_OK);
+    assert(!space_controller_is_historical(&sc));
+
+    /* Advance state via safe grant, then add 1 unit of R0 via draft commit so [3,3,0] is still unsafe */
+    assert(gui_model_submit_request(&m, 1, req_grant, NULL) == REQ_GRANTED);
+    assert(space_controller_sync_model_state(&sc, &m));
+    assert(space_controller_is_historical(&sc));
+
+    gui_model_init_draft_from_current(&m);
+    gui_model_set_draft_total(&m, 0, m.draft_state.total[0] + 1);
+    gui_model_auto_calculate_draft_available(&m);
+    assert(gui_model_commit_draft(&m));
+
+    WhyNotReport rep;
+    assert(gui_model_reevaluate_why_not(&m, &rep) == WHY_OK);
+    m.why_context.report = rep;
+    m.why_context.snapshot_state = m.current_state;
+    m.why_context.state_version = m.state_version;
+    m.why_context.analyzed = true;
+    m.why_context.status = WHY_OK;
+
+    assert(!space_controller_sync_model_state(&sc, &m));
+    assert(!space_controller_has_data(&sc));
 
     space_controller_destroy(&sc);
 }
