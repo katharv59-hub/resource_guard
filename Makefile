@@ -69,6 +69,11 @@ test_model: tests/test_model.c gui/model.c $(ENGINE) $(HDRS) gui/model.h
 	$(CC) $(CFLAGS) -Igui tests/test_model.c gui/model.c $(ENGINE) -o $@
 	./test_model
 
+# --- Request-Space Data Model & Layout Engine target (pure C11) ---
+test_space_model: tests/test_space_model.c gui/space_model.c gui/model.c $(ENGINE) $(HDRS) gui/space_model.h gui/model.h
+	$(CC) $(CFLAGS) -Igui tests/test_space_model.c gui/space_model.c gui/model.c $(ENGINE) -o $@
+	./test_space_model
+
 # --- GTK4 Desktop Application target (Linux only) ---
 gui: $(GUI_BIN)
 
@@ -81,7 +86,7 @@ test_gui: $(GUI_BIN)
 clean:
 	rm -f banker_cli test_banker test_banker_asan test_banker_ubsan \
 	      test_threading test_threading_asan test_threading_ubsan test_threading_tsan \
-	      test_model $(GUI_BIN)
+	      test_model test_space_model $(GUI_BIN)
 
-.PHONY: all test ubsan sanitize demo clean gui test_gui test_model \
+.PHONY: all test ubsan sanitize demo clean gui test_gui test_model test_space_model \
         test_threads test_threads_ubsan tsan test_threads_sanitize
