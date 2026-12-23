@@ -74,6 +74,15 @@ test_space_model: tests/test_space_model.c gui/space_model.c gui/model.c $(ENGIN
 	$(CC) $(CFLAGS) -Igui tests/test_space_model.c gui/space_model.c gui/model.c $(ENGINE) -o $@
 	./test_space_model
 
+# --- Request-Space Refresh & State Controller targets (pure C11) ---
+test_space_controller: tests/test_space_controller.c gui/space_controller.c gui/space_model.c gui/model.c $(ENGINE) $(HDRS) gui/space_controller.h gui/space_model.h gui/model.h
+	$(CC) $(CFLAGS) -Igui tests/test_space_controller.c gui/space_controller.c gui/space_model.c gui/model.c $(ENGINE) -o $@
+	./test_space_controller
+
+test_space_controller_asan: tests/test_space_controller.c gui/space_controller.c gui/space_model.c gui/model.c $(ENGINE) $(HDRS) gui/space_controller.h gui/space_model.h gui/model.h
+	$(CC) $(CFLAGS) -Igui -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_space_controller.c gui/space_controller.c gui/space_model.c gui/model.c $(ENGINE) -o $@
+	./test_space_controller_asan
+
 # --- GTK4 Desktop Application target (Linux only) ---
 gui: $(GUI_BIN)
 
@@ -86,7 +95,8 @@ test_gui: $(GUI_BIN)
 clean:
 	rm -f banker_cli test_banker test_banker_asan test_banker_ubsan \
 	      test_threading test_threading_asan test_threading_ubsan test_threading_tsan \
-	      test_model test_space_model $(GUI_BIN)
+	      test_model test_space_model test_space_controller test_space_controller_asan $(GUI_BIN)
 
 .PHONY: all test ubsan sanitize demo clean gui test_gui test_model test_space_model \
+        test_space_controller test_space_controller_asan \
         test_threads test_threads_ubsan tsan test_threads_sanitize

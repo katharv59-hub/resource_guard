@@ -82,6 +82,12 @@ jobs:
       - name: Run Request-Space Model Tests
         run: make test_space_model
 
+      - name: Run Request-Space Controller Tests
+        run: make test_space_controller
+
+      - name: Request-Space Controller ASan + UBSan
+        run: make test_space_controller_asan
+
       # ---- GTK4 Desktop Application ----
 
       - name: Build GTK4 Desktop Application
