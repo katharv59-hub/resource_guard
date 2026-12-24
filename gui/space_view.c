@@ -1112,6 +1112,42 @@ static void on_btn_jump_comp_max_clicked(GtkWidget *btn, gpointer user_data) {
     space_view_jump_to_comp_max((SpaceView *)user_data);
 }
 
+static GtkWidget *make_wrap_flow_box(guint col_spacing, guint row_spacing) {
+    GtkWidget *fb = gtk_flow_box_new();
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(fb), GTK_SELECTION_NONE);
+    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(fb), FALSE);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(fb), col_spacing);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(fb), row_spacing);
+    gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(fb), 1);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(fb), 16);
+    return fb;
+}
+
+static GtkWidget *make_oos_row(SpaceView *sv,
+                               GtkWidget **out_lbl,
+                               GtkWidget **out_btn,
+                               const char *btn_text,
+                               GCallback on_click) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("");
+    gtk_widget_add_css_class(lbl, "mono-text");
+    gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(lbl), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_width_chars(GTK_LABEL(lbl), 8);
+    gtk_widget_set_hexpand(lbl, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+
+    GtkWidget *btn = gtk_button_new_with_label(btn_text);
+    gtk_widget_set_valign(btn, GTK_ALIGN_CENTER);
+    g_signal_connect(btn, "clicked", on_click, sv);
+
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), btn);
+    if (out_lbl) *out_lbl = lbl;
+    if (out_btn) *out_btn = btn;
+    return row;
+}
+
 SpaceView *space_view_create(void) {
     SpaceView *sv = g_new0(SpaceView, 1);
     space_controller_init(&sv->controller);
@@ -1127,11 +1163,15 @@ SpaceView *space_view_create(void) {
 
     GtkWidget *lbl_title = gtk_label_new("Candidate Request-Space Visualization");
     gtk_widget_add_css_class(lbl_title, "card-title");
+    gtk_label_set_wrap(GTK_LABEL(lbl_title), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(lbl_title), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(GTK_LABEL(lbl_title), 0.0f);
 
     sv->label_status = gtk_label_new("No request-space diagnostic data available.");
     gtk_widget_add_css_class(sv->label_status, "card-subtitle");
     gtk_label_set_wrap(GTK_LABEL(sv->label_status), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(sv->label_status), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_width_chars(GTK_LABEL(sv->label_status), 10);
     gtk_label_set_xalign(GTK_LABEL(sv->label_status), 0.0f);
 
     gtk_box_append(GTK_BOX(title_col), lbl_title);
@@ -1146,42 +1186,49 @@ SpaceView *space_view_create(void) {
     gtk_box_append(GTK_BOX(header_row), sv->badge_state);
     gtk_box_append(GTK_BOX(sv->root), header_row);
 
-    /* Non-color + color legend */
-    sv->legend_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_append(GTK_BOX(sv->legend_box), make_legend_chip("[OK] Solid = Safe", "badge-emerald"));
-    gtk_box_append(GTK_BOX(sv->legend_box), make_legend_chip("[NO] Hatched = Unsafe", "badge-rose"));
-    gtk_box_append(GTK_BOX(sv->legend_box), make_legend_chip("R ▼ = Rejected", "badge-amber"));
-    gtk_box_append(GTK_BOX(sv->legend_box), make_legend_chip("N ◆ = Nearest Safe", "badge-teal"));
+    /* Non-color + color legend (wraps via GtkFlowBox at narrow widths) */
+    sv->legend_box = make_wrap_flow_box(8, 6);
+    gtk_flow_box_append(GTK_FLOW_BOX(sv->legend_box), make_legend_chip("[OK] Solid = Safe", "badge-emerald"));
+    gtk_flow_box_append(GTK_FLOW_BOX(sv->legend_box), make_legend_chip("[NO] Hatched = Unsafe", "badge-rose"));
+    gtk_flow_box_append(GTK_FLOW_BOX(sv->legend_box), make_legend_chip("R ▼ = Rejected", "badge-amber"));
+    gtk_flow_box_append(GTK_FLOW_BOX(sv->legend_box), make_legend_chip("N ◆ = Nearest Safe", "badge-teal"));
     sv->chip_comp_max = make_legend_chip("M ● = Comp. Max", "badge-muted");
-    gtk_box_append(GTK_BOX(sv->legend_box), sv->chip_comp_max);
+    gtk_flow_box_append(GTK_FLOW_BOX(sv->legend_box), sv->chip_comp_max);
     gtk_widget_set_visible(sv->legend_box, FALSE);
     gtk_box_append(GTK_BOX(sv->root), sv->legend_box);
 
     /* 3+ Resource Slice Controls (visible only when dim_count >= 3) */
     sv->slice_controls_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 
-    GtkWidget *axes_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    GtkWidget *axes_flow = make_wrap_flow_box(12, 6);
     const char *init_axes[] = { "R0", "R1", "R2", NULL };
-    gtk_box_append(GTK_BOX(axes_row), gtk_label_new("X Axis:"));
+
+    GtkWidget *axis_x_pair = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_append(GTK_BOX(axis_x_pair), gtk_label_new("X Axis:"));
     sv->dropdown_axis_x = gtk_drop_down_new_from_strings(init_axes);
     g_signal_connect(sv->dropdown_axis_x, "notify::selected", G_CALLBACK(on_axis_dropdown_changed), sv);
-    gtk_box_append(GTK_BOX(axes_row), sv->dropdown_axis_x);
+    gtk_box_append(GTK_BOX(axis_x_pair), sv->dropdown_axis_x);
+    gtk_flow_box_append(GTK_FLOW_BOX(axes_flow), axis_x_pair);
 
-    gtk_box_append(GTK_BOX(axes_row), gtk_label_new("Y Axis:"));
+    GtkWidget *axis_y_pair = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_append(GTK_BOX(axis_y_pair), gtk_label_new("Y Axis:"));
     sv->dropdown_axis_y = gtk_drop_down_new_from_strings(init_axes);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(sv->dropdown_axis_y), 1);
     g_signal_connect(sv->dropdown_axis_y, "notify::selected", G_CALLBACK(on_axis_dropdown_changed), sv);
-    gtk_box_append(GTK_BOX(axes_row), sv->dropdown_axis_y);
+    gtk_box_append(GTK_BOX(axis_y_pair), sv->dropdown_axis_y);
+    gtk_flow_box_append(GTK_FLOW_BOX(axes_flow), axis_y_pair);
+
+    gtk_box_append(GTK_BOX(sv->slice_controls_box), axes_flow);
 
     sv->label_pinned_summary = gtk_label_new("");
     gtk_widget_add_css_class(sv->label_pinned_summary, "mono-text");
     gtk_label_set_wrap(GTK_LABEL(sv->label_pinned_summary), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(sv->label_pinned_summary), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_width_chars(GTK_LABEL(sv->label_pinned_summary), 10);
     gtk_label_set_xalign(GTK_LABEL(sv->label_pinned_summary), 0.0f);
-    gtk_widget_set_hexpand(sv->label_pinned_summary, TRUE);
-    gtk_box_append(GTK_BOX(axes_row), sv->label_pinned_summary);
-    gtk_box_append(GTK_BOX(sv->slice_controls_box), axes_row);
+    gtk_box_append(GTK_BOX(sv->slice_controls_box), sv->label_pinned_summary);
 
-    sv->pins_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    sv->pins_row = make_wrap_flow_box(12, 6);
     for (int j = 0; j < BANKER_MAX_RES; j++) {
         sv->pin_wraps[j] = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
         char lbl[32];
@@ -1196,43 +1243,23 @@ SpaceView *space_view_create(void) {
         gtk_box_append(GTK_BOX(sv->pin_wraps[j]), sv->pin_labels[j]);
         gtk_box_append(GTK_BOX(sv->pin_wraps[j]), sv->pin_spins[j]);
         gtk_widget_set_visible(sv->pin_wraps[j], FALSE);
-        gtk_box_append(GTK_BOX(sv->pins_row), sv->pin_wraps[j]);
+        gtk_flow_box_append(GTK_FLOW_BOX(sv->pins_row), sv->pin_wraps[j]);
+        GtkWidget *flow_child = gtk_widget_get_parent(sv->pin_wraps[j]);
+        if (flow_child) {
+            gtk_widget_set_visible(flow_child, FALSE);
+        }
     }
     gtk_box_append(GTK_BOX(sv->slice_controls_box), sv->pins_row);
 
     sv->out_of_slice_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-
-    sv->row_oos_rejected = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    sv->lbl_oos_rejected = gtk_label_new("");
-    gtk_widget_add_css_class(sv->lbl_oos_rejected, "mono-text");
-    gtk_widget_set_hexpand(sv->lbl_oos_rejected, TRUE);
-    gtk_label_set_xalign(GTK_LABEL(sv->lbl_oos_rejected), 0.0f);
-    sv->btn_jump_rejected = gtk_button_new_with_label("Jump to Rejected Slice");
-    g_signal_connect(sv->btn_jump_rejected, "clicked", G_CALLBACK(on_btn_jump_rejected_clicked), sv);
-    gtk_box_append(GTK_BOX(sv->row_oos_rejected), sv->lbl_oos_rejected);
-    gtk_box_append(GTK_BOX(sv->row_oos_rejected), sv->btn_jump_rejected);
+    sv->row_oos_rejected = make_oos_row(sv, &sv->lbl_oos_rejected, &sv->btn_jump_rejected,
+                                        "Jump to Rejected Slice", G_CALLBACK(on_btn_jump_rejected_clicked));
+    sv->row_oos_nearest  = make_oos_row(sv, &sv->lbl_oos_nearest,  &sv->btn_jump_nearest,
+                                        "Jump to Nearest Slice",  G_CALLBACK(on_btn_jump_nearest_clicked));
+    sv->row_oos_comp_max = make_oos_row(sv, &sv->lbl_oos_comp_max, &sv->btn_jump_comp_max,
+                                        "Jump to Max Slice",      G_CALLBACK(on_btn_jump_comp_max_clicked));
     gtk_box_append(GTK_BOX(sv->out_of_slice_box), sv->row_oos_rejected);
-
-    sv->row_oos_nearest = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    sv->lbl_oos_nearest = gtk_label_new("");
-    gtk_widget_add_css_class(sv->lbl_oos_nearest, "mono-text");
-    gtk_widget_set_hexpand(sv->lbl_oos_nearest, TRUE);
-    gtk_label_set_xalign(GTK_LABEL(sv->lbl_oos_nearest), 0.0f);
-    sv->btn_jump_nearest = gtk_button_new_with_label("Jump to Nearest Slice");
-    g_signal_connect(sv->btn_jump_nearest, "clicked", G_CALLBACK(on_btn_jump_nearest_clicked), sv);
-    gtk_box_append(GTK_BOX(sv->row_oos_nearest), sv->lbl_oos_nearest);
-    gtk_box_append(GTK_BOX(sv->row_oos_nearest), sv->btn_jump_nearest);
     gtk_box_append(GTK_BOX(sv->out_of_slice_box), sv->row_oos_nearest);
-
-    sv->row_oos_comp_max = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    sv->lbl_oos_comp_max = gtk_label_new("");
-    gtk_widget_add_css_class(sv->lbl_oos_comp_max, "mono-text");
-    gtk_widget_set_hexpand(sv->lbl_oos_comp_max, TRUE);
-    gtk_label_set_xalign(GTK_LABEL(sv->lbl_oos_comp_max), 0.0f);
-    sv->btn_jump_comp_max = gtk_button_new_with_label("Jump to Max Slice");
-    g_signal_connect(sv->btn_jump_comp_max, "clicked", G_CALLBACK(on_btn_jump_comp_max_clicked), sv);
-    gtk_box_append(GTK_BOX(sv->row_oos_comp_max), sv->lbl_oos_comp_max);
-    gtk_box_append(GTK_BOX(sv->row_oos_comp_max), sv->btn_jump_comp_max);
     gtk_box_append(GTK_BOX(sv->out_of_slice_box), sv->row_oos_comp_max);
 
     gtk_widget_set_visible(sv->out_of_slice_box, FALSE);
@@ -1285,6 +1312,8 @@ SpaceView *space_view_create(void) {
     sv->label_readout = gtk_label_new("");
     gtk_widget_add_css_class(sv->label_readout, "mono-text");
     gtk_label_set_wrap(GTK_LABEL(sv->label_readout), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(sv->label_readout), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_width_chars(GTK_LABEL(sv->label_readout), 10);
     gtk_label_set_xalign(GTK_LABEL(sv->label_readout), 0.0f);
     gtk_widget_set_visible(sv->label_readout, FALSE);
     gtk_box_append(GTK_BOX(sv->root), sv->label_readout);
@@ -1364,6 +1393,10 @@ static void sync_slice_controls(SpaceView *sv, const SpaceView2D *view, const Wh
     for (int j = 0; j < BANKER_MAX_RES; j++) {
         bool is_pinned = (j < dim_count && j != view->spec.axis_x && j != view->spec.axis_y);
         gtk_widget_set_visible(sv->pin_wraps[j], is_pinned);
+        GtkWidget *flow_child = gtk_widget_get_parent(sv->pin_wraps[j]);
+        if (flow_child) {
+            gtk_widget_set_visible(flow_child, is_pinned);
+        }
         if (!is_pinned) continue;
 
         int bound = rpt->search_bound[j];

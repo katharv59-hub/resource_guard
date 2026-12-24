@@ -51,16 +51,31 @@ static GtkWidget *make_card(const char *title, const char *subtitle) {
     if (title) {
         GtkWidget *t = gtk_label_new(title);
         gtk_widget_add_css_class(t, "card-title");
+        gtk_label_set_wrap(GTK_LABEL(t), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(t), PANGO_WRAP_WORD_CHAR);
         gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
         gtk_box_append(GTK_BOX(card), t);
     }
     if (subtitle) {
         GtkWidget *s = gtk_label_new(subtitle);
         gtk_widget_add_css_class(s, "card-subtitle");
+        gtk_label_set_wrap(GTK_LABEL(s), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(s), PANGO_WRAP_WORD_CHAR);
         gtk_label_set_xalign(GTK_LABEL(s), 0.0f);
         gtk_box_append(GTK_BOX(card), s);
     }
     return card;
+}
+
+static GtkWidget *make_wrap_flow_box(guint col_spacing, guint row_spacing) {
+    GtkWidget *fb = gtk_flow_box_new();
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(fb), GTK_SELECTION_NONE);
+    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(fb), FALSE);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(fb), col_spacing);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(fb), row_spacing);
+    gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(fb), 1);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(fb), 16);
+    return fb;
 }
 
 static GtkWidget *make_badge(const char *text, const char *css_class) {
@@ -72,16 +87,21 @@ static GtkWidget *make_badge(const char *text, const char *css_class) {
 
 static GtkWidget *make_metric_tile(const char *title, GtkWidget **out_value_lbl) {
     GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_widget_set_size_request(tile, 180, -1);
+    gtk_widget_set_hexpand(tile, TRUE);
     gtk_widget_add_css_class(tile, "card");
 
     GtkWidget *lbl_t = gtk_label_new(title);
     gtk_widget_add_css_class(lbl_t, "card-subtitle");
+    gtk_label_set_wrap(GTK_LABEL(lbl_t), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(lbl_t), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(GTK_LABEL(lbl_t), 0.0f);
     gtk_box_append(GTK_BOX(tile), lbl_t);
 
     GtkWidget *lbl_v = gtk_label_new("—");
     gtk_widget_add_css_class(lbl_v, "matrix-header-proc");
+    gtk_label_set_wrap(GTK_LABEL(lbl_v), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(lbl_v), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_width_chars(GTK_LABEL(lbl_v), 8);
     gtk_label_set_xalign(GTK_LABEL(lbl_v), 0.0f);
     gtk_box_append(GTK_BOX(tile), lbl_v);
 
@@ -286,6 +306,10 @@ static void whynot_refresh(WhynotWidgets *w) {
                      work_str);
         }
         GtkWidget *lbl_desc = gtk_label_new(desc_buf);
+        gtk_label_set_wrap(GTK_LABEL(lbl_desc), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(lbl_desc), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_width_chars(GTK_LABEL(lbl_desc), 12);
+        gtk_widget_set_hexpand(lbl_desc, TRUE);
         gtk_label_set_xalign(GTK_LABEL(lbl_desc), 0.0f);
         gtk_box_append(GTK_BOX(row), lbl_desc);
 
@@ -315,6 +339,8 @@ static void whynot_refresh(WhynotWidgets *w) {
             snprintf(proc_header, sizeof(proc_header), "Process P%d (Blocked / Unfinished)", i);
             GtkWidget *lbl_ph = gtk_label_new(proc_header);
             gtk_widget_add_css_class(lbl_ph, "card-title");
+            gtk_label_set_wrap(GTK_LABEL(lbl_ph), TRUE);
+            gtk_label_set_wrap_mode(GTK_LABEL(lbl_ph), PANGO_WRAP_WORD_CHAR);
             gtk_label_set_xalign(GTK_LABEL(lbl_ph), 0.0f);
             gtk_box_append(GTK_BOX(proc_box), lbl_ph);
 
@@ -340,6 +366,9 @@ static void whynot_refresh(WhynotWidgets *w) {
                      has_deficit ? "  [Deficit Prevents Completion]" : "");
             GtkWidget *lbl_detail = gtk_label_new(detail_buf);
             gtk_widget_add_css_class(lbl_detail, "mono-text");
+            gtk_label_set_wrap(GTK_LABEL(lbl_detail), TRUE);
+            gtk_label_set_wrap_mode(GTK_LABEL(lbl_detail), PANGO_WRAP_WORD_CHAR);
+            gtk_label_set_width_chars(GTK_LABEL(lbl_detail), 12);
             gtk_label_set_xalign(GTK_LABEL(lbl_detail), 0.0f);
             gtk_box_append(GTK_BOX(proc_box), lbl_detail);
 
@@ -590,15 +619,15 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
     /* 1. Header Card */
     GtkWidget *header_card = make_card("Why-not Intelligence & Safe Alternative Diagnostics",
                                        "Exhaustive request-space analysis explaining unsafe rejections, algorithmic stalls, and nearest safe vectors.");
-    GtkWidget *badge_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *badge_box = make_wrap_flow_box(8, 6);
     w->badge_proc = make_badge("Process —", "badge-teal");
     w->badge_req = make_badge("Request —", "badge-teal");
     w->badge_version = make_badge("Snapshot: —", "badge-teal");
     w->badge_status = make_badge("NO CONTEXT", "badge-muted");
-    gtk_box_append(GTK_BOX(badge_box), w->badge_proc);
-    gtk_box_append(GTK_BOX(badge_box), w->badge_req);
-    gtk_box_append(GTK_BOX(badge_box), w->badge_version);
-    gtk_box_append(GTK_BOX(badge_box), w->badge_status);
+    gtk_flow_box_append(GTK_FLOW_BOX(badge_box), w->badge_proc);
+    gtk_flow_box_append(GTK_FLOW_BOX(badge_box), w->badge_req);
+    gtk_flow_box_append(GTK_FLOW_BOX(badge_box), w->badge_version);
+    gtk_flow_box_append(GTK_FLOW_BOX(badge_box), w->badge_status);
     gtk_box_append(GTK_BOX(header_card), badge_box);
     gtk_box_append(GTK_BOX(page_box), header_card);
 
@@ -611,6 +640,8 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
         "Why-not Intelligence is activated automatically when a process resource request is denied as unsafe in the Request Simulator.\n"
         "Submit an unsafe request (such as P4 requesting [3, 3, 0]) to inspect candidate search bounds, Manhattan distances, and exact algorithmic stall traces.");
     gtk_widget_add_css_class(empty_sub, "empty-state-subtitle");
+    gtk_label_set_wrap(GTK_LABEL(empty_sub), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(empty_sub), PANGO_WRAP_WORD_CHAR);
     GtkWidget *btn_go_sim = gtk_button_new_with_label("Open Request Simulator");
     gtk_widget_add_css_class(btn_go_sim, "primary");
     g_signal_connect(btn_go_sim, "clicked", G_CALLBACK(on_btn_empty_goto_sim), w);
@@ -677,16 +708,18 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
     gtk_box_append(GTK_BOX(w->card_summary), grid_metrics);
 
     /* Componentwise Maximum section */
-    GtkWidget *box_comp = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *box_comp = make_wrap_flow_box(12, 6);
     GtkWidget *lbl_comp_t = gtk_label_new("Componentwise Maximum:");
     gtk_widget_add_css_class(lbl_comp_t, "card-subtitle");
     w->label_compwise_max = gtk_label_new("—");
     gtk_widget_add_css_class(w->label_compwise_max, "matrix-header-res");
+    gtk_label_set_wrap(GTK_LABEL(w->label_compwise_max), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(w->label_compwise_max), PANGO_WRAP_WORD_CHAR);
     w->badge_compwise_safe = make_badge("—", "badge-muted");
 
-    gtk_box_append(GTK_BOX(box_comp), lbl_comp_t);
-    gtk_box_append(GTK_BOX(box_comp), w->label_compwise_max);
-    gtk_box_append(GTK_BOX(box_comp), w->badge_compwise_safe);
+    gtk_flow_box_append(GTK_FLOW_BOX(box_comp), lbl_comp_t);
+    gtk_flow_box_append(GTK_FLOW_BOX(box_comp), w->label_compwise_max);
+    gtk_flow_box_append(GTK_FLOW_BOX(box_comp), w->badge_compwise_safe);
     gtk_box_append(GTK_BOX(w->card_summary), box_comp);
     gtk_box_append(GTK_BOX(w->content_box), w->card_summary);
 
@@ -710,6 +743,7 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
     /* Trace progression steps container */
     GtkWidget *lbl_prog_title = gtk_label_new("Work / Available Progression Steps:");
     gtk_widget_add_css_class(lbl_prog_title, "card-title");
+    gtk_label_set_wrap(GTK_LABEL(lbl_prog_title), TRUE);
     gtk_label_set_xalign(GTK_LABEL(lbl_prog_title), 0.0f);
     gtk_box_append(GTK_BOX(w->card_trace), lbl_prog_title);
 
@@ -719,6 +753,7 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
     /* Blocked processes container */
     GtkWidget *lbl_blocked_title = gtk_label_new("Blocked Processes & Resource Deficits at Algorithmic Stall:");
     gtk_widget_add_css_class(lbl_blocked_title, "card-title");
+    gtk_label_set_wrap(GTK_LABEL(lbl_blocked_title), TRUE);
     gtk_label_set_xalign(GTK_LABEL(lbl_blocked_title), 0.0f);
     gtk_box_append(GTK_BOX(w->card_trace), lbl_blocked_title);
 
@@ -730,25 +765,32 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
     w->card_alternatives = make_card("Actionable Safe Alternatives",
                                      "Discovered safe requests that avoid leaving the system in an unsafe state.");
     w->label_alt_nearest = gtk_label_new("Nearest Safe Alternative: —");
+    gtk_label_set_wrap(GTK_LABEL(w->label_alt_nearest), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(w->label_alt_nearest), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(GTK_LABEL(w->label_alt_nearest), 0.0f);
     gtk_box_append(GTK_BOX(w->card_alternatives), w->label_alt_nearest);
 
     w->label_alt_distance = gtk_label_new("Manhattan Distance (L1): —");
+    gtk_label_set_wrap(GTK_LABEL(w->label_alt_distance), TRUE);
     gtk_label_set_xalign(GTK_LABEL(w->label_alt_distance), 0.0f);
     gtk_box_append(GTK_BOX(w->card_alternatives), w->label_alt_distance);
 
     w->label_alt_compwise = gtk_label_new("Componentwise Maxima: —");
     gtk_label_set_wrap(GTK_LABEL(w->label_alt_compwise), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(w->label_alt_compwise), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(GTK_LABEL(w->label_alt_compwise), 0.0f);
     gtk_box_append(GTK_BOX(w->card_alternatives), w->label_alt_compwise);
 
-    GtkWidget *box_alt_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *box_alt_actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     w->btn_load_simulator = gtk_button_new_with_label("Load Nearest Safe Request into Simulator");
     gtk_widget_add_css_class(w->btn_load_simulator, "primary");
+    gtk_widget_set_halign(w->btn_load_simulator, GTK_ALIGN_START);
     g_signal_connect(w->btn_load_simulator, "clicked", G_CALLBACK(on_btn_load_simulator_clicked), w);
     gtk_box_append(GTK_BOX(box_alt_actions), w->btn_load_simulator);
 
     w->label_load_status = gtk_label_new("");
+    gtk_label_set_wrap(GTK_LABEL(w->label_load_status), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(w->label_load_status), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(GTK_LABEL(w->label_load_status), 0.0f);
     gtk_box_append(GTK_BOX(box_alt_actions), w->label_load_status);
     gtk_box_append(GTK_BOX(w->card_alternatives), box_alt_actions);
@@ -757,13 +799,15 @@ GtkWidget *gui_page_whynot_create(GuiModel *model, GtkWidget *window) {
     /* Card 4: Live Re-evaluation */
     w->card_reeval = make_card("Diagnostic Re-evaluation",
                                "Re-evaluate this request vector against the live system state if configuration has evolved.");
-    GtkWidget *box_reeval_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *box_reeval_actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     w->btn_reevaluate = gtk_button_new_with_label("Re-evaluate Against Current State");
+    gtk_widget_set_halign(w->btn_reevaluate, GTK_ALIGN_START);
     g_signal_connect(w->btn_reevaluate, "clicked", G_CALLBACK(on_btn_reevaluate_clicked), w);
     gtk_box_append(GTK_BOX(box_reeval_actions), w->btn_reevaluate);
 
     w->label_reeval_status = gtk_label_new("");
     gtk_label_set_wrap(GTK_LABEL(w->label_reeval_status), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(w->label_reeval_status), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(GTK_LABEL(w->label_reeval_status), 0.0f);
     gtk_box_append(GTK_BOX(box_reeval_actions), w->label_reeval_status);
     gtk_box_append(GTK_BOX(w->card_reeval), box_reeval_actions);

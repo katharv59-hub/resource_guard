@@ -2459,7 +2459,75 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
 
-    printf("  -> OK: 3D/4D resource slices, axis swaps, bounded pin controls, out-of-slice jumps & zero engine rerun verified.\n");
+    /* 14.3 Layout width verification: 3D slice & max resources (BANKER_MAX_RES) with all out-of-slice banners visible */
+    int def_win_w = 0, def_win_h = 0;
+    gtk_window_get_default_size(GTK_WINDOW(win), &def_win_w, &def_win_h);
+    if (def_win_w <= 0) def_win_w = 1220;
+
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, BANKER_MAX_RES);
+    for (int r = 0; r < BANKER_MAX_RES; r++) {
+        gui_model_set_draft_total(model, r, 2);
+        gui_model_set_draft_alloc(model, 0, r, 0);
+        gui_model_set_draft_max(model, 0, r, 2);
+        gui_model_set_draft_alloc(model, 1, r, 1);
+        gui_model_set_draft_max(model, 1, r, 2);
+    }
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit BANKER_MAX_RES layout test scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_maxres[BANKER_MAX_RES];
+    for (int r = 0; r < BANKER_MAX_RES; r++) req_maxres[r] = 1;
+    if (gui_model_submit_request(model, 0, req_maxres, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE on BANKER_MAX_RES scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    uint64_t draws_maxres = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_maxres);
+
+    /* Pin R2=0 (rejected has R2=1) and R3=1 (nearest_safe & comp_max have R3=0) -> ALL 3 out-of-slice banners visible! */
+    uint64_t draws_maxres_pins = ww->space_view->draw_count;
+    if (!space_view_set_pin(ww->space_view, 2, 0) || !space_view_set_pin(ww->space_view, 3, 1)) {
+        fprintf(stderr, "FAIL: Failed to set pins to show all 3 out-of-slice banners at BANKER_MAX_RES.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    wait_for_space_view_draw(ww->space_view, draws_maxres_pins);
+
+    if (!gtk_widget_get_visible(ww->space_view->out_of_slice_box) ||
+        !gtk_widget_get_visible(ww->space_view->row_oos_rejected) ||
+        !gtk_widget_get_visible(ww->space_view->row_oos_nearest) ||
+        !gtk_widget_get_visible(ww->space_view->row_oos_comp_max)) {
+        fprintf(stderr, "FAIL: Expected all 3 out-of-slice banners visible at BANKER_MAX_RES.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    int page_min_w = 0, page_nat_w = 0, win_min_w = 0, win_nat_w = 0;
+    gtk_widget_measure(whynot_page, GTK_ORIENTATION_HORIZONTAL, -1, &page_min_w, &page_nat_w, NULL, NULL);
+    gtk_widget_measure(win, GTK_ORIENTATION_HORIZONTAL, -1, &win_min_w, &win_nat_w, NULL, NULL);
+    int win_real_w = gtk_widget_get_width(win);
+    if (page_min_w > def_win_w || win_min_w > def_win_w || win_real_w > 1280) {
+        fprintf(stderr, "FAIL: Why-not page min width exceeds default window (%d res, all 3 OOS): page_min=%d, win_min=%d, win_w=%d, def=%d.\n",
+                BANKER_MAX_RES, page_min_w, win_min_w, win_real_w, def_win_w);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    printf("  -> OK: 3D/4D/max-res (%d) slices, out-of-slice jumps & responsive width (page_min=%d, win_min=%d <= %d) verified.\n",
+           BANKER_MAX_RES, page_min_w, win_min_w, def_win_w);
 
     /* CHECK 15/15: Page Removal, Dynamic Recreation & Observer Disposal */
     printf("[CHECK 15/15] Testing dynamic page removal, recreation, and observer lifecycle...\n");
