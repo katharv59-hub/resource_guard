@@ -5,6 +5,7 @@
 #include "window.h"
 #include "pages.h"
 #include "whynot_view.h"
+#include "history_view.h"
 #include "model.h"
 
 GtkWidget *gui_window_new(GtkApplication *app) {
@@ -58,7 +59,7 @@ GtkWidget *gui_window_new(GtkApplication *app) {
     gtk_stack_add_titled(GTK_STACK(stack), gui_page_simulator_create(model, win),   "simulator",   "Request Simulator");
     gtk_stack_add_titled(GTK_STACK(stack), gui_page_whynot_create(model, win),      "whynot",      "Why-not Intelligence");
     gtk_stack_add_titled(GTK_STACK(stack), gui_page_concurrency_create(), "concurrency", "Concurrency Lab");
-    gtk_stack_add_titled(GTK_STACK(stack), gui_page_history_create(),      "history",      "Event History");
+    gtk_stack_add_titled(GTK_STACK(stack), gui_page_history_create(model, win), "history", "Event History");
 
     /* ---- Sidebar ---- */
     GtkWidget *sidebar = gtk_stack_sidebar_new();

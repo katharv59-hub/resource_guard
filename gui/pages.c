@@ -918,16 +918,3 @@ GtkWidget *gui_page_concurrency_create(void) {
     gtk_box_append(GTK_BOX(box), card);
     return wrap_in_scrolled_window(box);
 }
-
-/* ------------------------------------------------------------------ */
-/*  7. Event History Page (Placeholder - Milestone 7)                  */
-/* ------------------------------------------------------------------ */
-
-GtkWidget *gui_page_history_create(void) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
-    GtkWidget *card = create_card("Simulation Event Log & Auditing",
-                                  "Ordered event stream with microsecond timestamps and thread IDs.");
-    gtk_box_append(GTK_BOX(card), create_placeholder_banner("Event Log Stream Table", "Milestone 7"));
-    gtk_box_append(GTK_BOX(box), card);
-    return wrap_in_scrolled_window(box);
-}
