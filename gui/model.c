@@ -14,6 +14,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -186,19 +187,39 @@ bool gui_model_resolve_resource_path(const char *rel_path, char *out, size_t out
     return false;
 }
 
-static void notify_change(GuiModel *m) {
-    if (!m) return;
+static int64_t current_wall_time_us(void) {
+#if defined(_WIN32)
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+    /* Windows FILETIME epoch is 1601-01-01; Unix epoch offset is 11644473600 seconds */
+    const uint64_t epoch_diff_100ns = 116444736000000000ULL;
+    if (ticks < epoch_diff_100ns) return 0;
+    return (int64_t)((ticks - epoch_diff_100ns) / 10ULL);
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+        return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000LL);
+    }
+    return 0;
+#endif
+}
+
+static void observer_list_notify(GuiModel *m, GuiModelObserver *list, const int *list_count) {
+    if (!m || !list || !list_count) return;
     GuiModelObserver snapshot[GUI_MODEL_MAX_OBSERVERS];
-    int count = m->observer_count;
+    int count = *list_count;
     if (count > GUI_MODEL_MAX_OBSERVERS) count = GUI_MODEL_MAX_OBSERVERS;
-    memcpy(snapshot, m->observers, (size_t)count * sizeof(GuiModelObserver));
+    memcpy(snapshot, list, (size_t)count * sizeof(GuiModelObserver));
 
     for (int i = 0; i < count; i++) {
         if (snapshot[i].fn) {
             bool still_registered = false;
-            for (int j = 0; j < m->observer_count; j++) {
-                if (m->observers[j].fn == snapshot[i].fn &&
-                    m->observers[j].user_data == snapshot[i].user_data) {
+            int cur_count = *list_count;
+            if (cur_count > GUI_MODEL_MAX_OBSERVERS) cur_count = GUI_MODEL_MAX_OBSERVERS;
+            for (int j = 0; j < cur_count; j++) {
+                if (list[j].fn == snapshot[i].fn &&
+                    list[j].user_data == snapshot[i].user_data) {
                     still_registered = true;
                     break;
                 }
@@ -208,6 +229,96 @@ static void notify_change(GuiModel *m) {
             }
         }
     }
+}
+
+static bool observer_list_add(GuiModelObserver *list, int *list_count,
+                              GuiModelChangeListener cb, void *user_data) {
+    if (!list || !list_count || !cb) return false;
+    for (int i = 0; i < *list_count; i++) {
+        if (list[i].fn == cb && list[i].user_data == user_data) {
+            return true; /* already registered */
+        }
+    }
+    if (*list_count >= GUI_MODEL_MAX_OBSERVERS) {
+        return false;
+    }
+    list[*list_count].fn = cb;
+    list[*list_count].user_data = user_data;
+    (*list_count)++;
+    return true;
+}
+
+static bool observer_list_remove(GuiModelObserver *list, int *list_count,
+                                 GuiModelChangeListener cb, void *user_data) {
+    if (!list || !list_count || !cb) return false;
+    for (int i = 0; i < *list_count; i++) {
+        if (list[i].fn == cb && list[i].user_data == user_data) {
+            for (int j = i; j < *list_count - 1; j++) {
+                list[j] = list[j + 1];
+            }
+            (*list_count)--;
+            list[*list_count].fn = NULL;
+            list[*list_count].user_data = NULL;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void notify_change(GuiModel *m) {
+    if (!m) return;
+    observer_list_notify(m, m->observers, &m->observer_count);
+}
+
+static void notify_history_change(GuiModel *m) {
+    if (!m) return;
+    observer_list_notify(m, m->history_observers, &m->history_observer_count);
+}
+
+static void record_event(GuiModel *m, GuiEventType type, GuiEventResult result,
+                         int raw_result, int pid, int res_count, const int *req,
+                         uint64_t ver_before, uint64_t ver_after, const char *detail) {
+    if (!m) return;
+
+    GuiHistoryEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    if (m->history_next_seq == 0) {
+        m->history_next_seq = 1;
+    }
+    ev.seq = m->history_next_seq++;
+    ev.timestamp_us = current_wall_time_us();
+    ev.type = type;
+    ev.result = result;
+    ev.raw_result = raw_result;
+    ev.pid = pid;
+
+    int safe_rc = res_count;
+    if (safe_rc < 0) safe_rc = 0;
+    if (safe_rc > BANKER_MAX_RES) safe_rc = BANKER_MAX_RES;
+    ev.res_count = safe_rc;
+
+    if (req && safe_rc > 0) {
+        for (int j = 0; j < safe_rc; j++) {
+            ev.request[j] = req[j];
+        }
+    }
+
+    ev.version_before = ver_before;
+    ev.version_after = ver_after;
+    if (detail) {
+        snprintf(ev.detail, sizeof(ev.detail), "%.95s", detail);
+    }
+
+    if (m->history_count < GUI_HISTORY_CAPACITY) {
+        int idx = (m->history_head + m->history_count) % GUI_HISTORY_CAPACITY;
+        m->history[idx] = ev;
+        m->history_count++;
+    } else {
+        m->history[m->history_head] = ev;
+        m->history_head = (m->history_head + 1) % GUI_HISTORY_CAPACITY;
+    }
+
+    notify_history_change(m);
 }
 
 void gui_model_init(GuiModel *m) {
@@ -222,38 +333,30 @@ void gui_model_init(GuiModel *m) {
     m->listener = NULL;
     m->listener_user_data = NULL;
     m->observer_count = 0;
+    m->history_head = 0;
+    m->history_count = 0;
+    m->history_next_seq = 1;
+    m->history_observer_count = 0;
 }
 
 bool gui_model_add_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data) {
-    if (!m || !cb) return false;
-    for (int i = 0; i < m->observer_count; i++) {
-        if (m->observers[i].fn == cb && m->observers[i].user_data == user_data) {
-            return true; /* already registered */
-        }
-    }
-    if (m->observer_count >= GUI_MODEL_MAX_OBSERVERS) {
-        return false;
-    }
-    m->observers[m->observer_count].fn = cb;
-    m->observers[m->observer_count].user_data = user_data;
-    m->observer_count++;
-    return true;
+    if (!m) return false;
+    return observer_list_add(m->observers, &m->observer_count, cb, user_data);
 }
 
 bool gui_model_remove_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data) {
-    if (!m || !cb) return false;
-    for (int i = 0; i < m->observer_count; i++) {
-        if (m->observers[i].fn == cb && m->observers[i].user_data == user_data) {
-            for (int j = i; j < m->observer_count - 1; j++) {
-                m->observers[j] = m->observers[j + 1];
-            }
-            m->observer_count--;
-            m->observers[m->observer_count].fn = NULL;
-            m->observers[m->observer_count].user_data = NULL;
-            return true;
-        }
-    }
-    return false;
+    if (!m) return false;
+    return observer_list_remove(m->observers, &m->observer_count, cb, user_data);
+}
+
+bool gui_model_add_history_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data) {
+    if (!m) return false;
+    return observer_list_add(m->history_observers, &m->history_observer_count, cb, user_data);
+}
+
+bool gui_model_remove_history_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data) {
+    if (!m) return false;
+    return observer_list_remove(m->history_observers, &m->history_observer_count, cb, user_data);
 }
 
 void gui_model_set_listener(GuiModel *m, GuiModelChangeListener cb, void *user_data) {
@@ -271,6 +374,7 @@ void gui_model_set_listener(GuiModel *m, GuiModelChangeListener cb, void *user_d
 void gui_model_load_demo(GuiModel *m) {
     if (!m) return;
 
+    uint64_t ver_before = m->state_version;
     /* Advance version monotonically */
     m->state_version++;
 
@@ -331,6 +435,8 @@ void gui_model_load_demo(GuiModel *m) {
 
     gui_model_clear_why_not(m);
     gui_model_validate_draft(m);
+    record_event(m, GUI_EVENT_SCENARIO_LOAD, GUI_EVENT_RES_OK, BANKER_OK,
+                 -1, m->current_state.m, NULL, ver_before, m->state_version, m->scenario_name);
     notify_change(m);
 }
 
@@ -341,8 +447,18 @@ void gui_model_init_demo(GuiModel *m) {
 }
 
 bool gui_model_load_scenario(GuiModel *m, const char *path, char *err_buf, size_t err_len) {
-    if (!m || !path) {
+    if (!m) {
         if (err_buf && err_len > 0) snprintf(err_buf, err_len, "Invalid argument to load_scenario");
+        return false;
+    }
+
+    uint64_t ver_before = m->state_version;
+    int rc_before = m->is_loaded ? m->current_state.m : 0;
+
+    if (!path) {
+        if (err_buf && err_len > 0) snprintf(err_buf, err_len, "Invalid argument to load_scenario");
+        record_event(m, GUI_EVENT_SCENARIO_LOAD, GUI_EVENT_RES_LOAD_FAILED, BANKER_ERR_DIMENSIONS,
+                     -1, rc_before, NULL, ver_before, ver_before, "Invalid scenario path");
         return false;
     }
 
@@ -351,12 +467,17 @@ bool gui_model_load_scenario(GuiModel *m, const char *path, char *err_buf, size_
         snprintf(actual_path, sizeof(actual_path), "%s", path);
     }
 
+    char bname[64] = {0};
+    extract_basename(path, bname, sizeof(bname));
+
     BankerState loaded;
     char parse_err[256] = {0};
     if (!banker_load_scenario(actual_path, &loaded, parse_err, sizeof(parse_err))) {
         if (err_buf && err_len > 0) {
             snprintf(err_buf, err_len, "Scenario parsing failed: %s", parse_err);
         }
+        record_event(m, GUI_EVENT_SCENARIO_LOAD, GUI_EVENT_RES_LOAD_FAILED, BANKER_ERR_DIMENSIONS,
+                     -1, rc_before, NULL, ver_before, ver_before, bname);
         return false;
     }
 
@@ -367,6 +488,8 @@ bool gui_model_load_scenario(GuiModel *m, const char *path, char *err_buf, size_
             snprintf(err_buf, err_len, "Validation error: %s (proc=%d, res=%d)",
                      banker_status_str(status), bad_p, bad_r);
         }
+        record_event(m, GUI_EVENT_SCENARIO_LOAD, GUI_EVENT_RES_LOAD_FAILED, status,
+                     -1, rc_before, NULL, ver_before, ver_before, bname);
         return false;
     }
 
@@ -382,17 +505,27 @@ bool gui_model_load_scenario(GuiModel *m, const char *path, char *err_buf, size_
 
     gui_model_clear_why_not(m);
     gui_model_validate_draft(m);
+    record_event(m, GUI_EVENT_SCENARIO_LOAD, GUI_EVENT_RES_OK, BANKER_OK,
+                 -1, m->current_state.m, NULL, ver_before, m->state_version, m->scenario_name);
     notify_change(m);
     return true;
 }
 
 bool gui_model_reset_to_original(GuiModel *m) {
-    if (!m || !m->is_loaded) return false;
+    if (!m) return false;
+    if (!m->is_loaded) {
+        record_event(m, GUI_EVENT_SCENARIO_LOAD, GUI_EVENT_RES_LOAD_FAILED, BANKER_ERR_DIMENSIONS,
+                     -1, 0, NULL, m->state_version, m->state_version, "Reset (not loaded)");
+        return false;
+    }
+    uint64_t ver_before = m->state_version;
     m->current_state = m->original_state;
     m->draft_state = m->original_state;
     m->state_version++;
     gui_model_clear_why_not(m);
     gui_model_validate_draft(m);
+    record_event(m, GUI_EVENT_SCENARIO_LOAD, GUI_EVENT_RES_OK, BANKER_OK,
+                 -1, m->current_state.m, NULL, ver_before, m->state_version, "Reset to Baseline");
     notify_change(m);
     return true;
 }
@@ -574,7 +707,11 @@ BankerStatus gui_model_validate_draft(GuiModel *m) {
 
 bool gui_model_commit_draft(GuiModel *m) {
     if (!m) return false;
+    uint64_t ver_before = m->state_version;
     if (gui_model_validate_draft(m) != BANKER_OK) {
+        record_event(m, GUI_EVENT_DRAFT_COMMIT, GUI_EVENT_RES_COMMIT_INVALID, m->draft_status,
+                     -1, m->draft_state.m, NULL, ver_before, ver_before,
+                     banker_status_str(m->draft_status));
         return false;
     }
 
@@ -587,22 +724,38 @@ bool gui_model_commit_draft(GuiModel *m) {
     }
     m->state_version++;
 
+    record_event(m, GUI_EVENT_DRAFT_COMMIT, GUI_EVENT_RES_OK, BANKER_OK,
+                 -1, m->current_state.m, NULL, ver_before, m->state_version, "Draft committed");
     notify_change(m);
     return true;
 }
 
 RequestResult gui_model_submit_request(GuiModel *m, int pid, const int req[], Trace *trace) {
     if (trace) memset(trace, 0, sizeof(*trace));
-    if (!m || !m->is_loaded) return REQ_ERR_BAD_STATE;
+    if (!m) return REQ_ERR_BAD_STATE;
+
+    uint64_t ver_before = m->state_version;
+    int rc = (m->is_loaded && m->current_state.m >= 0 && m->current_state.m <= BANKER_MAX_RES)
+             ? m->current_state.m : 0;
+
+    if (!m->is_loaded) {
+        record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_INVALID, REQ_ERR_BAD_STATE,
+                     pid, 0, req, ver_before, ver_before, "No scenario loaded");
+        return REQ_ERR_BAD_STATE;
+    }
 
     /* 1. Committed state must be valid */
     int bp = -1, br = -1;
     if (banker_validate(&m->current_state, &bp, &br) != BANKER_OK) {
+        record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_INVALID, REQ_ERR_BAD_STATE,
+                     pid, rc, req, ver_before, ver_before, "Invalid committed state");
         return REQ_ERR_BAD_STATE;
     }
 
     /* 2. Disallow request if there is an uncommitted draft conflicting with current state */
     if (gui_model_has_uncommitted_draft(m)) {
+        record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_INVALID, REQ_ERR_BAD_STATE,
+                     pid, rc, req, ver_before, ver_before, "Blocked by uncommitted draft");
         return REQ_ERR_BAD_STATE;
     }
 
@@ -623,7 +776,12 @@ RequestResult gui_model_submit_request(GuiModel *m, int pid, const int req[], Tr
             m->draft_state = copy;  /* keep draft in sync with committed state */
             m->state_version++;     /* advance version monotonically */
             gui_model_validate_draft(m);
+            record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_GRANTED, REQ_GRANTED,
+                         pid, rc, req, ver_before, m->state_version, "Granted");
             notify_change(m);       /* notify observers of committed state change */
+        } else {
+            record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_GRANTED, REQ_GRANTED,
+                         pid, rc, req, ver_before, ver_before, "Granted (no state change)");
         }
     } else if (res == REQ_DENIED_UNSAFE) {
         /* Atomically capture rejection context */
@@ -637,6 +795,15 @@ RequestResult gui_model_submit_request(GuiModel *m, int pid, const int req[], Tr
         m->why_context.analyzed = false;
         m->why_context.status = WHY_OK;
         memset(&m->why_context.report, 0, sizeof(m->why_context.report));
+
+        record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_DENIED_UNSAFE, REQ_DENIED_UNSAFE,
+                     pid, rc, req, ver_before, ver_before, "Denied (unsafe)");
+    } else if (res == REQ_WAIT_UNAVAILABLE) {
+        record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_WAIT_UNAVAILABLE, REQ_WAIT_UNAVAILABLE,
+                     pid, rc, req, ver_before, ver_before, "Waiting (exceeds Available)");
+    } else {
+        record_event(m, GUI_EVENT_REQUEST, GUI_EVENT_RES_REQ_INVALID, res,
+                     pid, rc, req, ver_before, ver_before, request_result_str(res));
     }
 
     return res;
@@ -739,4 +906,48 @@ void gui_model_get_dashboard_snapshot(const GuiModel *m, GuiDashboardSnapshot *o
     snprintf(out->scenario_path, sizeof(out->scenario_path), "%s", m->scenario_path);
 
     out->is_safe = banker_is_safe(&m->current_state, out->safe_seq, &out->safe_seq_len, NULL);
+}
+
+int gui_model_get_history_count(const GuiModel *m) {
+    if (!m) return 0;
+    return m->history_count;
+}
+
+bool gui_model_get_history_event(const GuiModel *m, int newest_index, GuiHistoryEvent *out) {
+    if (!m || !out || newest_index < 0 || newest_index >= m->history_count) {
+        return false;
+    }
+    int offset_from_oldest = (m->history_count - 1) - newest_index;
+    int idx = (m->history_head + offset_from_oldest) % GUI_HISTORY_CAPACITY;
+    *out = m->history[idx];
+    return true;
+}
+
+void gui_model_clear_history(GuiModel *m) {
+    if (!m) return;
+    m->history_head = 0;
+    m->history_count = 0;
+    notify_history_change(m);
+}
+
+const char *gui_event_type_str(GuiEventType type) {
+    switch (type) {
+        case GUI_EVENT_SCENARIO_LOAD: return "Scenario Load";
+        case GUI_EVENT_DRAFT_COMMIT:  return "Draft Commit";
+        case GUI_EVENT_REQUEST:       return "Resource Request";
+        default:                      return "Unknown";
+    }
+}
+
+const char *gui_event_result_str(GuiEventResult result) {
+    switch (result) {
+        case GUI_EVENT_RES_OK:                   return "OK";
+        case GUI_EVENT_RES_LOAD_FAILED:          return "Load Failed";
+        case GUI_EVENT_RES_COMMIT_INVALID:       return "Commit Rejected";
+        case GUI_EVENT_RES_REQ_GRANTED:          return "Granted";
+        case GUI_EVENT_RES_REQ_DENIED_UNSAFE:    return "Denied (Unsafe)";
+        case GUI_EVENT_RES_REQ_WAIT_UNAVAILABLE: return "Waiting (Unavailable)";
+        case GUI_EVENT_RES_REQ_INVALID:          return "Invalid Request";
+        default:                                 return "Unknown";
+    }
 }

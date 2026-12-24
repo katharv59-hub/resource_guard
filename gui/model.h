@@ -14,6 +14,8 @@
 #define GUI_MAX_PATH_LEN 512
 #define GUI_MAX_MSG_LEN  256
 #define GUI_MODEL_MAX_OBSERVERS 16
+#define GUI_HISTORY_CAPACITY 500
+#define GUI_EVENT_DETAIL_LEN 96
 
 /* Snapshot structure capturing dashboard-ready telemetry */
 typedef struct {
@@ -39,6 +41,37 @@ typedef struct {
     GuiModelChangeListener fn;
     void *user_data;
 } GuiModelObserver;
+
+/* Recorded event categories & outcomes (all fields stored by value; no pointers) */
+typedef enum {
+    GUI_EVENT_SCENARIO_LOAD = 0,
+    GUI_EVENT_DRAFT_COMMIT,
+    GUI_EVENT_REQUEST
+} GuiEventType;
+
+typedef enum {
+    GUI_EVENT_RES_OK = 0,
+    GUI_EVENT_RES_LOAD_FAILED,
+    GUI_EVENT_RES_COMMIT_INVALID,
+    GUI_EVENT_RES_REQ_GRANTED,
+    GUI_EVENT_RES_REQ_DENIED_UNSAFE,
+    GUI_EVENT_RES_REQ_WAIT_UNAVAILABLE,
+    GUI_EVENT_RES_REQ_INVALID
+} GuiEventResult;
+
+typedef struct {
+    uint64_t       seq;
+    int64_t        timestamp_us;
+    GuiEventType   type;
+    GuiEventResult result;
+    int            raw_result;              /* RequestResult or BankerStatus */
+    int            pid;                     /* Process index for requests; -1 otherwise */
+    int            res_count;               /* Active resource dimension at event time */
+    int            request[BANKER_MAX_RES]; /* Request vector copied by value */
+    uint64_t       version_before;
+    uint64_t       version_after;
+    char           detail[GUI_EVENT_DETAIL_LEN];
+} GuiHistoryEvent;
 
 /* Rejection diagnostic context capturing the exact conditions of an unsafe denial */
 typedef struct {
@@ -79,6 +112,17 @@ struct GuiModel {
     GuiModelObserver observers[GUI_MODEL_MAX_OBSERVERS];
     int observer_count;
 
+    /* Event history ring buffer (latest 500 events, oldest dropped first) */
+    GuiHistoryEvent history[GUI_HISTORY_CAPACITY];
+    int history_head;
+    int history_count;
+    uint64_t history_next_seq;
+
+    /* History-stream observers (notified on every recorded event & clear,
+     * including denied/waiting/invalid requests without triggering state observers) */
+    GuiModelObserver history_observers[GUI_MODEL_MAX_OBSERVERS];
+    int history_observer_count;
+
     /* Rejection intelligence context */
     GuiWhyNotContext why_context;
 };
@@ -92,6 +136,15 @@ void gui_model_init_demo(GuiModel *m);
 bool gui_model_add_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data);
 bool gui_model_remove_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data);
 void gui_model_set_listener(GuiModel *m, GuiModelChangeListener cb, void *user_data);
+bool gui_model_add_history_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data);
+bool gui_model_remove_history_observer(GuiModel *m, GuiModelChangeListener cb, void *user_data);
+
+/* Event History (copies by value; newest_index 0 = latest event) */
+int  gui_model_get_history_count(const GuiModel *m);
+bool gui_model_get_history_event(const GuiModel *m, int newest_index, GuiHistoryEvent *out);
+void gui_model_clear_history(GuiModel *m);
+const char *gui_event_type_str(GuiEventType type);
+const char *gui_event_result_str(GuiEventResult result);
 
 /* Scenario management & path resolution */
 bool gui_model_resolve_resource_path(const char *rel_path, char *out, size_t out_len);

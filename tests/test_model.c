@@ -1438,6 +1438,238 @@ static void test_why_not_oversized_search_space_rejection(void) {
     fflush(stdout);
 }
 
+static int g_hist_obs_calls = 0;
+static void test_hist_observer_cb(GuiModel *m, void *user_data) {
+    (void)m;
+    int *cnt = (int *)user_data;
+    if (cnt) (*cnt)++;
+    g_hist_obs_calls++;
+}
+
+static void test_history_event_types_and_value_copies(void) {
+    printf("[TEST 32/35] Event History recording: all event types, values copied, version tracking...\n");
+    fflush(stdout);
+
+    GuiModel m;
+    gui_model_init(&m);
+    assert(gui_model_get_history_count(&m) == 0);
+
+    int state_obs_calls = 0;
+    int hist_obs_calls = 0;
+    gui_model_add_observer(&m, test_listener, &state_obs_calls);
+    g_listener_called = 0;
+    assert(gui_model_add_history_observer(&m, test_hist_observer_cb, &hist_obs_calls));
+
+    /* 1. Scenario load (demo) */
+    gui_model_load_demo(&m);
+    assert(gui_model_get_history_count(&m) == 1);
+    assert(hist_obs_calls == 1);
+    assert(g_listener_called == 1);
+
+    GuiHistoryEvent ev;
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.seq == 1);
+    assert(ev.timestamp_us > 0);
+    assert(ev.type == GUI_EVENT_SCENARIO_LOAD);
+    assert(ev.result == GUI_EVENT_RES_OK);
+    assert(ev.raw_result == BANKER_OK);
+    assert(ev.pid == -1);
+    assert(ev.version_before == 0);
+    assert(ev.version_after == 1);
+
+    /* 2. Failed scenario load */
+    char err_buf[256] = {0};
+    assert(!gui_model_load_scenario(&m, "tests/scenarios/non_existent_999.txt", err_buf, sizeof(err_buf)));
+    assert(gui_model_get_history_count(&m) == 2);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.type == GUI_EVENT_SCENARIO_LOAD);
+    assert(ev.result == GUI_EVENT_RES_LOAD_FAILED);
+    assert(ev.version_before == 1 && ev.version_after == 1);
+
+    /* 3. Rejected invalid draft commit + valid draft commit */
+    gui_model_init_draft_from_current(&m);
+    gui_model_set_draft_alloc(&m, 0, 0, 999); /* exceeds max -> invalid */
+    assert(!gui_model_commit_draft(&m));
+    assert(gui_model_get_history_count(&m) == 3);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.type == GUI_EVENT_DRAFT_COMMIT);
+    assert(ev.result == GUI_EVENT_RES_COMMIT_INVALID);
+    assert(ev.version_before == 1 && ev.version_after == 1);
+
+    gui_model_init_draft_from_current(&m);
+    gui_model_set_draft_total(&m, 0, m.current_state.total[0] + 1);
+    gui_model_auto_calculate_draft_available(&m);
+    assert(gui_model_commit_draft(&m));
+    assert(gui_model_get_history_count(&m) == 4);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.type == GUI_EVENT_DRAFT_COMMIT);
+    assert(ev.result == GUI_EVENT_RES_OK);
+    assert(ev.version_before == 1 && ev.version_after == 2);
+
+    /* Reset to baseline */
+    assert(gui_model_reset_to_original(&m));
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.type == GUI_EVENT_SCENARIO_LOAD);
+    assert(ev.result == GUI_EVENT_RES_OK);
+    assert(ev.version_before == 2 && ev.version_after == 3);
+
+    /* 4. Resource requests: GRANTED, DENIED_UNSAFE, WAIT_UNAVAILABLE, EXCEEDS_NEED, BAD_INPUT */
+    int prev_state_obs = g_listener_called;
+    int req_unsafe[BANKER_MAX_RES] = {3, 3, 0};
+    assert(gui_model_submit_request(&m, 4, req_unsafe, NULL) == REQ_DENIED_UNSAFE);
+    /* Mutate caller buffer immediately to prove event stored a value copy */
+    req_unsafe[0] = 99; req_unsafe[1] = 99; req_unsafe[2] = 99;
+    /* Ordinary observers must NOT have been notified on denial */
+    assert(g_listener_called == prev_state_obs);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.type == GUI_EVENT_REQUEST);
+    assert(ev.result == GUI_EVENT_RES_REQ_DENIED_UNSAFE);
+    assert(ev.raw_result == REQ_DENIED_UNSAFE);
+    assert(ev.pid == 4);
+    assert(ev.res_count == 3);
+    assert(ev.request[0] == 3 && ev.request[1] == 3 && ev.request[2] == 0);
+    assert(ev.version_before == 3 && ev.version_after == 3);
+
+    int req_grant[BANKER_MAX_RES] = {1, 0, 2};
+    assert(gui_model_submit_request(&m, 1, req_grant, NULL) == REQ_GRANTED);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.result == GUI_EVENT_RES_REQ_GRANTED);
+    assert(ev.raw_result == REQ_GRANTED);
+    assert(ev.pid == 1);
+    assert(ev.version_before == 3 && ev.version_after == 4);
+
+    int req_wait[BANKER_MAX_RES] = {3, 3, 0};
+    assert(gui_model_submit_request(&m, 4, req_wait, NULL) == REQ_WAIT_UNAVAILABLE);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.result == GUI_EVENT_RES_REQ_WAIT_UNAVAILABLE);
+    assert(ev.raw_result == REQ_WAIT_UNAVAILABLE);
+    assert(ev.version_before == 4 && ev.version_after == 4);
+
+    int req_need[BANKER_MAX_RES] = {1, 3, 0};
+    assert(gui_model_submit_request(&m, 1, req_need, NULL) == REQ_ERR_EXCEEDS_NEED);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.result == GUI_EVENT_RES_REQ_INVALID);
+    assert(ev.raw_result == REQ_ERR_EXCEEDS_NEED);
+
+    int req_neg[BANKER_MAX_RES] = {-1, 0, 0};
+    assert(gui_model_submit_request(&m, 0, req_neg, NULL) == REQ_ERR_BAD_INPUT);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.result == GUI_EVENT_RES_REQ_INVALID);
+    assert(ev.raw_result == REQ_ERR_BAD_INPUT);
+
+    assert(gui_model_remove_history_observer(&m, test_hist_observer_cb, &hist_obs_calls));
+    assert(m.history_observer_count == 0);
+
+    printf("  -> Passed.\n");
+    fflush(stdout);
+}
+
+static void test_history_ordering_overflow_and_clear(void) {
+    printf("[TEST 33/35] Event History newest-first ordering, 500-event ring overflow, and clear...\n");
+    fflush(stdout);
+
+    GuiModel m;
+    gui_model_init(&m);
+    gui_model_load_demo(&m); /* seq 1 */
+
+    int total_pushed = GUI_HISTORY_CAPACITY + 25; /* 525 events total */
+    int req[BANKER_MAX_RES] = {3, 3, 0};
+    for (int k = 2; k <= total_pushed; k++) {
+        assert(gui_model_submit_request(&m, 4, req, NULL) == REQ_DENIED_UNSAFE);
+    }
+
+    assert(gui_model_get_history_count(&m) == GUI_HISTORY_CAPACITY);
+
+    GuiHistoryEvent ev_newest, ev_oldest, ev_oob;
+    assert(gui_model_get_history_event(&m, 0, &ev_newest));
+    assert(gui_model_get_history_event(&m, GUI_HISTORY_CAPACITY - 1, &ev_oldest));
+    assert(!gui_model_get_history_event(&m, -1, &ev_oob));
+    assert(!gui_model_get_history_event(&m, GUI_HISTORY_CAPACITY, &ev_oob));
+
+    assert(ev_newest.seq == (uint64_t)total_pushed);
+    assert(ev_oldest.seq == (uint64_t)(total_pushed - GUI_HISTORY_CAPACITY + 1)); /* seq 26 */
+
+    /* Verify strictly decreasing sequence numbers from newest (0) to oldest (499) */
+    for (int i = 0; i < GUI_HISTORY_CAPACITY; i++) {
+        GuiHistoryEvent e;
+        assert(gui_model_get_history_event(&m, i, &e));
+        assert(e.seq == (uint64_t)(total_pushed - i));
+    }
+
+    /* Verify clearing empties history while preserving monotonic sequence counter and state version */
+    uint64_t ver_before_clear = m.state_version;
+    int hist_calls = 0;
+    gui_model_add_history_observer(&m, test_hist_observer_cb, &hist_calls);
+    gui_model_clear_history(&m);
+    assert(gui_model_get_history_count(&m) == 0);
+    assert(!gui_model_get_history_event(&m, 0, &ev_newest));
+    assert(m.state_version == ver_before_clear);
+    assert(hist_calls == 1);
+
+    /* Next event continues monotonic sequence > 525 */
+    assert(gui_model_submit_request(&m, 4, req, NULL) == REQ_DENIED_UNSAFE);
+    assert(gui_model_get_history_count(&m) == 1);
+    assert(gui_model_get_history_event(&m, 0, &ev_newest));
+    assert(ev_newest.seq == (uint64_t)(total_pushed + 1));
+
+    printf("  -> Passed (525 pushed -> capped at 500, seq 525..26 preserved, clear + post-clear seq verified).\n");
+    fflush(stdout);
+}
+
+static void test_history_unloaded_and_uncommitted_draft_requests(void) {
+    printf("[TEST 34/35] Event History records invalid requests on unloaded model and uncommitted drafts...\n");
+    fflush(stdout);
+
+    GuiModel m;
+    gui_model_init(&m);
+
+    int req[BANKER_MAX_RES] = {1, 0, 0};
+    assert(gui_model_submit_request(&m, 0, req, NULL) == REQ_ERR_BAD_STATE);
+    assert(gui_model_get_history_count(&m) == 1);
+    GuiHistoryEvent ev;
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.type == GUI_EVENT_REQUEST);
+    assert(ev.result == GUI_EVENT_RES_REQ_INVALID);
+    assert(ev.raw_result == REQ_ERR_BAD_STATE);
+
+    gui_model_load_demo(&m);
+    gui_model_set_draft_alloc(&m, 0, 0, 1); /* uncommitted edit */
+    assert(gui_model_submit_request(&m, 0, req, NULL) == REQ_ERR_BAD_STATE);
+    assert(gui_model_get_history_event(&m, 0, &ev));
+    assert(ev.result == GUI_EVENT_RES_REQ_INVALID);
+    assert(ev.raw_result == REQ_ERR_BAD_STATE);
+
+    printf("  -> Passed.\n");
+    fflush(stdout);
+}
+
+static void test_history_observer_isolation_on_denied_wait_invalid(void) {
+    printf("[TEST 35/35] History observers notified on denied/wait/invalid requests while state observers stay silent...\n");
+    fflush(stdout);
+
+    GuiModel m;
+    gui_model_init_demo(&m);
+
+    int state_calls = 0;
+    int hist_calls = 0;
+    g_listener_called = 0;
+    gui_model_add_observer(&m, test_listener, &state_calls);
+    gui_model_add_history_observer(&m, test_hist_observer_cb, &hist_calls);
+
+    int req_unsafe[BANKER_MAX_RES] = {3, 3, 0};
+    assert(gui_model_submit_request(&m, 4, req_unsafe, NULL) == REQ_DENIED_UNSAFE);
+    assert(g_listener_called == 0);
+    assert(hist_calls == 1);
+
+    int req_bad[BANKER_MAX_RES] = {0, 0, 0};
+    assert(gui_model_submit_request(&m, 99, req_bad, NULL) == REQ_ERR_BAD_INPUT);
+    assert(g_listener_called == 0);
+    assert(hist_calls == 2);
+
+    printf("  -> Passed.\n");
+    fflush(stdout);
+}
+
 int main(void) {
     printf("\n============================================================\n");
     printf(" RESOURCEGUARD GUI MODEL & APPLICATION CONTROLLER TESTS\n");
@@ -1475,9 +1707,13 @@ int main(void) {
     test_why_not_lifecycle_clearing();
     test_why_not_reevaluate_semantics();
     test_why_not_oversized_search_space_rejection();
+    test_history_event_types_and_value_copies();
+    test_history_ordering_overflow_and_clear();
+    test_history_unloaded_and_uncommitted_draft_requests();
+    test_history_observer_isolation_on_denied_wait_invalid();
 
     printf("\n============================================================\n");
-    printf(" ALL 31 APPLICATION MODEL TESTS PASSED SUCCESSFULLY!\n");
+    printf(" ALL 35 APPLICATION MODEL TESTS PASSED SUCCESSFULLY!\n");
     printf("============================================================\n\n");
     fflush(stdout);
     return 0;
