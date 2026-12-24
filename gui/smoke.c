@@ -42,6 +42,7 @@ static bool wait_for_space_view_draw(SpaceView *sv, uint64_t prev_draws) {
 int gui_smoke_test_main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
+    setvbuf(stdout, NULL, _IONBF, 0);
 
     printf("\n============================================================\n");
     printf(" RESOURCEGUARD GTK4 SMOKE TEST (HEADLESS VERIFICATION)\n");

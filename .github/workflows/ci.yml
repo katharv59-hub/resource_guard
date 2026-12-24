@@ -98,7 +98,7 @@ jobs:
           set -o pipefail
           if ! GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -s "-screen 0 1280x800x24" \
             ./resourceguard_gui --smoke-test 2>&1 | tee smoke_test.log; then
-            echo "::error::$(tail -n 20 smoke_test.log | tr '\n' ' ')"
+            echo "::error::$(tail -n 15 smoke_test.log | tr '\n' ' ')"
             exit 1
           fi
 
