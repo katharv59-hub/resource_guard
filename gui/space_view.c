@@ -433,6 +433,7 @@ static void draw_marker_badge(cairo_t *cr, double cx, double y,
         cairo_close_path(cr);
         cairo_fill(cr);
     } else {
+        cairo_new_sub_path(cr);
         cairo_arc(cr, cx, y, 4.5, 0.0, 2.0 * M_PI);
         cairo_fill(cr);
     }
@@ -600,10 +601,12 @@ static void draw_1d_spectrum(SpaceView *sv, cairo_t *cr, int width, int height) 
             double mx = cx + ((view.nearest_safe_in_view && x == view.nearest_safe_x) ? 7.0 : 0.0);
             cairo_set_source_rgba(cr, 0.753, 0.518, 0.988, 1.0); /* #c084fc */
             if (view.comp_max_is_safe) {
+                cairo_new_sub_path(cr);
                 cairo_arc(cr, mx, ry + rh + 10.0, 4.5, 0.0, 2.0 * M_PI);
                 cairo_fill(cr);
             } else {
                 cairo_set_line_width(cr, 1.8);
+                cairo_new_sub_path(cr);
                 cairo_arc(cr, mx, ry + rh + 10.0, 4.5, 0.0, 2.0 * M_PI);
                 cairo_stroke(cr);
             }
@@ -652,6 +655,7 @@ static void draw_2d_cell_marker_tag(cairo_t *cr, double cx, double cy,
         cairo_close_path(cr);
         cairo_fill(cr);
     } else {
+        cairo_new_sub_path(cr);
         cairo_arc(cr, cx, cy, 4.0, 0.0, 2.0 * M_PI);
         if (hollow_circle) {
             cairo_stroke(cr);
