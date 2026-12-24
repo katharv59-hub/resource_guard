@@ -59,6 +59,25 @@ static void on_activate(GApplication *app, gpointer user_data) {
             gui_model_submit_request(model, 4, req, NULL);
             gui_window_switch_to_page(win, "whynot");
         }
+    } else if (g_object_get_data(G_OBJECT(app), "demo-history")) {
+        GuiModel *model = gui_window_get_model(win);
+        if (model) {
+            gui_model_init_draft_from_current(model);
+            gui_model_set_draft_total(model, 0, model->current_state.total[0] + 1);
+            gui_model_auto_calculate_draft_available(model);
+            gui_model_commit_draft(model);
+            gui_model_reset_to_original(model);
+
+            int req_unsafe[BANKER_MAX_RES] = {3, 3, 0};
+            int req_grant[BANKER_MAX_RES]  = {1, 0, 2};
+            int req_wait[BANKER_MAX_RES]   = {3, 3, 0};
+            int req_need[BANKER_MAX_RES]   = {1, 3, 0};
+            gui_model_submit_request(model, 4, req_unsafe, NULL);
+            gui_model_submit_request(model, 1, req_grant, NULL);
+            gui_model_submit_request(model, 4, req_wait, NULL);
+            gui_model_submit_request(model, 1, req_need, NULL);
+            gui_window_switch_to_page(win, "history");
+        }
     }
     gtk_window_present(GTK_WINDOW(win));
 }

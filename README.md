@@ -30,9 +30,9 @@ It is built as two separate layers:
 | Scenario file loader | **Done** |
 | Unit + property tests (`make test`, `make test_model`) | **Done**: `test_banker` and `test_model` pass in CI |
 | Terminal front end (`banker_cli`) | **Done**: includes `why` command |
-| GTK4 GUI (`gui/`, requires GTK 4.16+) | **Done (`M6 Phase 4` complete)**: Dashboard, System Resources, Safety Analysis, Request Simulator, Why-not Intelligence with candidate request-space visualization (`M6.4.1`–`M6.4.7`), and Xvfb smoke test (`make gui`, `make test_gui`) |
+| GTK4 GUI (`gui/`, requires GTK 4.16+) | **Done (`M6 Phase 4` merged into `main`; `M7.1` Event History done)**: Dashboard, System Resources, Safety Analysis, Request Simulator, Why-not Intelligence (`M6.4.1`–`M6.4.7`), Event History (`M7.1`), and Xvfb smoke test (`make gui`, `make test_gui`) |
 | `pthread` concurrency simulation (`engine/threading.c`) | **Engine & tests done (`make test_threads`)**: safe mutex vs split TOCTOU mode; Concurrency Lab GUI page is a Milestone 7 placeholder |
-| Event History GUI page | **Planned (Milestone 7)**: placeholder page in `gui/pages.c` |
+| Event History GUI page (`M7.1`) | **Done**: 500-event ring buffer (`gui/model.c`), newest-first log, result filter, clear, live updates across denied/waiting/invalid requests, no disk export |
 
 Everything the GUI will show must come from the engine. Nothing in this repository is hard-coded for display.
 
@@ -319,11 +319,12 @@ test of an error (see `tests/scenarios/`).
     - **2D Heatmap (`m = 2`):** bottom-left `(0, 0)` origin grid (`X` left-to-right, `Y` bottom-to-top) with axis labels, marker tags, unsafe-max indicator, and 2D virtualized scrolling up to 100,000 cells
     - **3+ Resource Slices (`m >= 3`):** X/Y axis dropdowns and bounded pinned-resource spin controls over the collected snapshot with zero engine reruns, live pinned-coordinate summary, and out-of-slice jump buttons
     - **Explicit states:** `NO DATA`, `OVERSIZED (>100k)`, and `HISTORICAL` snapshot labeling when system state changes after capture
+  - **Event History (`M7.1`, `gui/history_view.c`):** newest-first audit log of the latest 500 `GuiModel` events (scenario loads, draft commits, and granted/denied/waiting/invalid requests) stored by value in a ring buffer, with result filtering, Clear button, explicit empty states, live updates after denied requests, and responsive 8-resource layout (no disk export)
 - **Concurrency engine (`engine/threading.c`):** POSIX threads safe vs TOCTOU race simulation (`make test_threads`)
 
 ### Planned
 
-- **Concurrency Lab & Event History GUI pages:** placeholder pages in `gui/pages.c` scheduled for Milestone 7
+- **Concurrency Lab GUI page:** placeholder page in `gui/pages.c` scheduled for Milestone 7
 - **Scenario export:** save/export system state and history as JSON or CSV
 
 ---
@@ -345,7 +346,7 @@ resourceguard/
 │   ├── bench_whynot.c           # M6.4.7 collection and memory benchmark
 │   ├── test_threading.c         # POSIX thread safe vs TOCTOU tests
 │   └── scenarios/               # demo.txt and deliberate invalid/unsafe states
-├── gui/                         # GTK4 (4.16+) front end, GuiModel/SpaceController/SpaceView, Xvfb smoke test
+├── gui/                         # GTK4 (4.16+) front end, GuiModel/SpaceController/SpaceView/HistoryView, Xvfb smoke test
 ├── legacy/                      # original terminal program for reference
 ├── docs/                        # implementation plan, handoff notes, report
 ├── .github/workflows/ci.yml
@@ -401,7 +402,7 @@ make gui                    # builds resourceguard_gui (requires GTK 4.16+)
 make test_gui               # runs --smoke-test under Xvfb
 ```
 
-Demo & benchmark flags for `resourceguard_gui`: `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--benchmark` (under Xvfb or desktop display).
+Demo & benchmark flags for `resourceguard_gui`: `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--demo-history`, `--benchmark` (under Xvfb or desktop display).
 
 The Makefile is in the repository root. Its recipe lines use real TAB characters; if you copy a Makefile from
 somewhere and `make` says "missing separator", that is why.
@@ -586,11 +587,11 @@ Pick two or three. Each is something a plain Banker's demo does not have, and ea
 - [x] System editor with validation messages
 - [x] Request simulator page
 
-**Phase 4: Visualisation & Diagnostics**
+**Phase 4: Visualisation & Diagnostics (merged into `main`)**
 - [x] Step-by-step replay from `Trace`
 - [x] "Why unsafe" diagnostic panel (`gui/whynot_view.c`)
-- [x] Candidate request-space visualization (`M6.4.1`–`M6.4.7`)
-- [ ] Request / Event history page (Milestone 7 placeholder)
+- [x] Candidate request-space visualization (`M6.4.1`–`M6.4.7`, merged into `main`)
+- [x] Event History log page (`M7.1` — 500-event ring buffer, filter, clear, live denied updates)
 
 **Phase 5: Advanced (choose one or two)**
 - [x] Multi-threaded engine (`engine/threading.c` — `pthread` + transaction-level mutex; controlled TOCTOU demonstration)

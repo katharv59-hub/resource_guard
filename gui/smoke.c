@@ -11,6 +11,7 @@
 #include "safety_view.h"
 #include "request_view.h"
 #include "whynot_view.h"
+#include "history_view.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2529,26 +2530,141 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     printf("  -> OK: 3D/4D/max-res (%d) slices, out-of-slice jumps & responsive width (page_min=%d, win_min=%d <= %d) verified.\n",
            BANKER_MAX_RES, page_min_w, win_min_w, def_win_w);
 
-    /* CHECK 15/15: Page Removal, Dynamic Recreation & Observer Disposal */
-    printf("[CHECK 15/15] Testing dynamic page removal, recreation, and observer lifecycle...\n");
+    /* CHECK 15/16: Event History Page (Live Denied Updates, Filter, Clear, Empty State, 8-Res Width) */
+    printf("[CHECK 15/16] Testing Event History page live updates, filter, clear, empty state & 8-res width...\n");
 
-    /* Ensure demo baseline is active */
-    gui_model_load_demo(model);
-    process_pending_events();
-
-    if (model->observer_count != 5) {
-        fprintf(stderr, "FAIL: Expected 5 active observers, found %d.\n", model->observer_count);
+    GtkWidget *history_page = gtk_stack_get_child_by_name(GTK_STACK(stack), "history");
+    HistoryWidgets *hw = gui_history_view_get_widgets(history_page);
+    if (!history_page || !hw || model->history_observer_count != 1) {
+        fprintf(stderr, "FAIL: History page missing or history observer not registered (cnt=%d).\n",
+                model->history_observer_count);
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
     }
 
-    /* 1. Remove Safety Analysis, Request Simulator, and Why-not pages from stack */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "history");
+    process_pending_events();
+
+    /* Measure History page & window width while 8-resource state + 8-res event vector is loaded */
+    int hist_min_w = 0, hist_nat_w = 0, hwin_min_w = 0, hwin_nat_w = 0;
+    gtk_widget_measure(history_page, GTK_ORIENTATION_HORIZONTAL, -1, &hist_min_w, &hist_nat_w, NULL, NULL);
+    gtk_widget_measure(win, GTK_ORIENTATION_HORIZONTAL, -1, &hwin_min_w, &hwin_nat_w, NULL, NULL);
+    int hwin_real_w = gtk_widget_get_width(win);
+    if (hist_min_w > def_win_w || hwin_min_w > def_win_w || hwin_real_w > 1280) {
+        fprintf(stderr, "FAIL: History page exceeds default width (%d res): hist_min=%d, win_min=%d, win_w=%d, def=%d.\n",
+                BANKER_MAX_RES, hist_min_w, hwin_min_w, hwin_real_w, def_win_w);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* Reset to clean demo baseline while staying on History page */
+    gui_model_load_demo(model);
+    process_pending_events();
+
+    int spy_obs_calls = 0;
+    gui_model_add_observer(model, count_test_obs, &spy_obs_calls);
+    int hist_before_deny = hw->total_event_count;
+    int req_hist_deny[BANKER_MAX_RES] = {3, 3, 0};
+    if (gui_model_submit_request(model, 4, req_hist_deny, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for history smoke check.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    process_pending_events();
+    gui_model_remove_observer(model, count_test_obs, &spy_obs_calls);
+
+    if (spy_obs_calls != 0) {
+        fprintf(stderr, "FAIL: State observer fired on REQ_DENIED_UNSAFE (expected 0, got %d).\n", spy_obs_calls);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    if (hw->total_event_count != hist_before_deny + 1 || hw->visible_row_count != hw->total_event_count ||
+        gtk_widget_get_visible(hw->empty_box) || !gtk_widget_get_visible(hw->box_rows)) {
+        fprintf(stderr, "FAIL: History page did not update live after denied request (before=%d, after=%d, vis=%d).\n",
+                hist_before_deny, hw->total_event_count, hw->visible_row_count);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* Submit a granted and an invalid request, then test result filter */
+    int req_hist_grant[BANKER_MAX_RES] = {1, 0, 2};
+    gui_model_submit_request(model, 1, req_hist_grant, NULL);
+    int req_hist_invalid[BANKER_MAX_RES] = {9, 0, 0};
+    gui_model_submit_request(model, 1, req_hist_invalid, NULL);
+    process_pending_events();
+
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(hw->dropdown_filter), HISTORY_FILTER_DENIED_UNSAFE);
+    process_pending_events();
+    if (hw->visible_row_count <= 0 || hw->visible_row_count >= hw->total_event_count) {
+        fprintf(stderr, "FAIL: Result filter did not isolate denied events (vis=%d, total=%d).\n",
+                hw->visible_row_count, hw->total_event_count);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(hw->dropdown_filter), HISTORY_FILTER_ALL);
+    process_pending_events();
+    if (hw->visible_row_count != hw->total_event_count) {
+        fprintf(stderr, "FAIL: Resetting result filter to ALL failed (vis=%d, total=%d).\n",
+                hw->visible_row_count, hw->total_event_count);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* Test Clear button -> empty state, then subsequent event restores list */
+    g_signal_emit_by_name(hw->btn_clear, "clicked");
+    process_pending_events();
+    if (gui_model_get_history_count(model) != 0 || hw->total_event_count != 0 ||
+        !gtk_widget_get_visible(hw->empty_box) || gtk_widget_get_visible(hw->box_rows) ||
+        gtk_widget_get_sensitive(hw->btn_clear)) {
+        fprintf(stderr, "FAIL: Clear button did not transition History page to clean empty state.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    gui_model_submit_request(model, 4, req_hist_deny, NULL);
+    process_pending_events();
+    if (hw->total_event_count != 1 || gtk_widget_get_visible(hw->empty_box) ||
+        !gtk_widget_get_visible(hw->box_rows)) {
+        fprintf(stderr, "FAIL: Post-clear denied request did not leave empty state.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    printf("  -> OK: Event History live denial updates, filter, clear/empty state & 8-res width (%d <= %d) verified.\n",
+           hist_min_w, def_win_w);
+
+    /* CHECK 16/16: Page Removal, Dynamic Recreation & Observer Disposal */
+    printf("[CHECK 16/16] Testing dynamic page removal, recreation, and observer lifecycle...\n");
+
+    /* Ensure demo baseline is active */
+    gui_model_load_demo(model);
+    process_pending_events();
+
+    if (model->observer_count != 5 || model->history_observer_count != 1) {
+        fprintf(stderr, "FAIL: Expected 5 state + 1 history observers, found %d + %d.\n",
+                model->observer_count, model->history_observer_count);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 1. Remove Safety Analysis, Request Simulator, Why-not, and History pages from stack */
     GtkWidget *cur_safety = gtk_stack_get_child_by_name(GTK_STACK(stack), "safety");
     GtkWidget *cur_sim = gtk_stack_get_child_by_name(GTK_STACK(stack), "simulator");
     GtkWidget *cur_whynot = gtk_stack_get_child_by_name(GTK_STACK(stack), "whynot");
-    if (!cur_safety || !cur_sim || !cur_whynot) {
-        fprintf(stderr, "FAIL: Safety, Simulator, or Why-not page missing from stack.\n");
+    GtkWidget *cur_history = gtk_stack_get_child_by_name(GTK_STACK(stack), "history");
+    if (!cur_safety || !cur_sim || !cur_whynot || !cur_history) {
+        fprintf(stderr, "FAIL: Safety, Simulator, Why-not, or History page missing from stack.\n");
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
@@ -2557,12 +2673,13 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     gtk_stack_remove(GTK_STACK(stack), cur_safety);
     gtk_stack_remove(GTK_STACK(stack), cur_sim);
     gtk_stack_remove(GTK_STACK(stack), cur_whynot);
+    gtk_stack_remove(GTK_STACK(stack), cur_history);
     process_pending_events();
 
-    /* Assert that their observers are unregistered (count drops from 5 to 2: dashboard and resources remain) */
-    if (model->observer_count != 2) {
-        fprintf(stderr, "FAIL: Expected 2 active observers after removing dynamic pages, found %d.\n",
-                model->observer_count);
+    /* Assert that their observers are unregistered */
+    if (model->observer_count != 2 || model->history_observer_count != 0) {
+        fprintf(stderr, "FAIL: Expected 2 state + 0 history observers after removal, found %d + %d.\n",
+                model->observer_count, model->history_observer_count);
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
@@ -2572,14 +2689,16 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     GtkWidget *new_safety = gui_page_safety_create(model, win);
     GtkWidget *new_sim = gui_page_simulator_create(model, win);
     GtkWidget *new_whynot = gui_page_whynot_create(model, win);
+    GtkWidget *new_history = gui_page_history_create(model, win);
     gtk_stack_add_titled(GTK_STACK(stack), new_safety, "safety", "Safety Analysis");
     gtk_stack_add_titled(GTK_STACK(stack), new_sim, "simulator", "Request Simulator");
     gtk_stack_add_titled(GTK_STACK(stack), new_whynot, "whynot", "Why-not Intelligence");
+    gtk_stack_add_titled(GTK_STACK(stack), new_history, "history", "Event History");
     process_pending_events();
 
-    if (model->observer_count != 5) {
-        fprintf(stderr, "FAIL: Expected 5 active observers after page recreation, found %d.\n",
-                model->observer_count);
+    if (model->observer_count != 5 || model->history_observer_count != 1) {
+        fprintf(stderr, "FAIL: Expected 5 state + 1 history observers after recreation, found %d + %d.\n",
+                model->observer_count, model->history_observer_count);
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
@@ -2594,9 +2713,9 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     }
 
     /* Verify all observers have been disposed and model has no stale callbacks */
-    if (model->observer_count != 0) {
-        fprintf(stderr, "FAIL: Expected 0 active observers after window teardown, found %d.\n",
-                model->observer_count);
+    if (model->observer_count != 0 || model->history_observer_count != 0) {
+        fprintf(stderr, "FAIL: Expected 0 state + 0 history observers after teardown, found %d + %d.\n",
+                model->observer_count, model->history_observer_count);
         g_free(model);
         g_object_unref(app);
         return 1;
@@ -2612,7 +2731,7 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     printf("  -> OK: Dynamic page removal, recreation, and complete observer cleanup verified.\n");
 
     printf("\n============================================================\n");
-    printf(" ALL 15 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
+    printf(" ALL 16 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
     printf("============================================================\n\n");
     return 0;
 }

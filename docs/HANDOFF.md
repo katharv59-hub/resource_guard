@@ -1,7 +1,7 @@
-# ResourceGuard M6 Phase 4 — Handoff (`M6.4.1`–`M6.4.7` Complete)
+# ResourceGuard M7.1 Handoff — Event History (with M6 Phase 4 Merged into `main`)
 
-- **Branch**: `feature/m6-phase4-visualization`
-- **Base Commit**: `7b9314aa81153920e767b3845f109ed57ab7d70e` (`feature/why-not-intelligence`)
+- **Branch**: `feature/m7-event-history`
+- **Base Commit**: `837b480f3b4dd0d5579112f310954be55b045069` (`main`, containing fast-forward merged `M6 Phase 4` visualization)
 - **Host Environment**: Windows (MinGW GCC 6.3.0; no WSL, no `pkg-config`/GTK4, no `xvfb-run`, no `pthread.h`); CI verified on `ubuntu-26.04` (GCC 15.2.0, GTK 4.22.4, Xvfb).
 
 ---
@@ -52,15 +52,22 @@
     - Note: `banker_request()` returns `REQ_GRANTED` for an all-zero vector (`bound=[0], req=[0]`), so `banker_why_not()` returns `WHY_ERR_NOT_UNSAFE` at 1 candidate; benchmarks therefore record both `Empty/1-cand NO_DATA` draw and the minimum valid `WHY_OK` search (`2` candidates: `bound=[1], req=[1]`).
     - Both collection (`<= 3.15 ms` on Linux CI, `<= 6.18 ms` on Windows) and Cairo draw (`0.158 ms` 1D, `1.016 ms` 2D at `100,000` candidates) show $O(1)$ viewport draw scaling and tiny heap usage (`13,772 B` total at 100k); no optimization needed or performed.
 
+11. **M7.1 Event History Recording (`gui/model.h`, `gui/model.c`, `tests/test_model.c`)**:
+    - Fixed-capacity `500`-event ring buffer (`GUI_HISTORY_CAPACITY`) inside `GuiModel`, dropping oldest entries when full.
+    - Records every scenario load (`load_demo`, `load_scenario` success/failure, `reset_to_original`), draft commit (`BANKER_OK` and validation-rejected), and request (`REQ_GRANTED`, `REQ_DENIED_UNSAFE`, `REQ_WAIT_UNAVAILABLE`, `REQ_ERR_*`) once inside `GuiModel`, copying all values (`seq`, `timestamp_us`, `type`, `result`, `raw_result`, `pid`, `res_count`, `request[]`, `version_before`, `version_after`, `detail`) with zero stored pointers and without altering return values or `observers` behavior.
+    - Preserves `m->observers` silence on denied/waiting/invalid requests while notifying a separate `history_observers` list on every recorded event and `gui_model_clear_history()`.
+12. **M7.1 Event History Page (`gui/history_view.h`, `gui/history_view.c`, `gui/window.c`, `gui/smoke.c`, `gui/app.c`, `gui/main.c`)**:
+    - Replaces the Milestone 7 Event History placeholder with a newest-first audit log supporting result filtering (`All`, `Granted`, `Denied (Unsafe)`, `Waiting (Unavailable)`, `Invalid / Failed`, `Loaded / Committed`), `Clear History` button, explicit empty states, and no disk export/saving.
+    - Refreshes on `"map"` and via `history_observers` so denied/waiting/invalid requests update the page immediately even when state observers are not notified; uses `GtkFlowBox` and wrapped labels to fit the default window width with `8` resources (`BANKER_MAX_RES`).
+    - Follows the page observer/teardown pattern (`destroy` + `g_object_set_data_full` cleanup) and adds `--demo-history`, `CHECK 15` (denied live updates, filter, clear, 8-resource width), `CHECK 16` (removal/recreation/observer disposal), and CI `gtk4-history-screenshot`.
+
 ---
 
 ## 2. What Is Done
 
-- `docs/M6-Phase4-Implementation-Plan.md` — Simplified plan with single GTK main-thread rule and no draw-acknowledgement section.
-- `gui/space_model.[ch]` + `tests/test_space_model.c` (7 suites).
-- `gui/space_controller.[ch]` + `tests/test_space_controller.c` (6 suites, including context replacement on second rejection & re-evaluation, ordinary staleness, and rejected-value pinning on `set_axes`).
-- `gui/space_view.[ch]`, `gui/whynot_view.[ch]`, `gui/window.c`, `gui/pages.c`, `gui/app.c`, `gui/main.c`, `gui/smoke.c` (`CHECK 12` 1D spectrum, `CHECK 13` 2D heatmap including wide/tall/near-100k virtualized grids, `CHECK 14` 3D/4D/max-res slice controls + out-of-slice jumps + responsive width check + zero engine rerun, `CHECK 15` page removal; `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--benchmark` flags).
-- `tests/bench_whynot.c`, `Makefile`, `README.md`, and `.github/workflows/ci.yml` — `test_space_model`, `test_space_controller`, `test_space_controller_asan`, `bench_whynot`, `--benchmark`, and CI capture/validation/upload for `gtk4-app-screenshot`, `gtk4-1d-spectrum-screenshot`, `gtk4-2d-heatmap-screenshot`, and `gtk4-slice-screenshot`.
+- **M6 Phase 4 (`M6.4.1`–`M6.4.7`)**: Fast-forward merged into `main` at `837b480` (CI green on `main` run `51659109019`).
+- `gui/model.[ch]` + `tests/test_model.c` (`TEST 1`–`35`): 500-event ring buffer, all event types, value copies, overflow, clearing, and isolated history-observer notifications on denied/waiting/invalid requests.
+- `gui/history_view.[ch]`, `gui/pages.[ch]`, `gui/window.c`, `gui/main.c`, `gui/app.c`, `gui/smoke.c` (`CHECK 15` & `CHECK 16`), `Makefile`, and `.github/workflows/ci.yml` (`--demo-history` capture, validation, and `gtk4-history-screenshot` artifact).
 
 ---
 
@@ -98,5 +105,5 @@
 
 ## 4. What Is Next
 
-1. Review M6 Phase 4 PR / branch `feature/m6-phase4-visualization` for merge approval (do not merge without explicit user authorization).
-2. Milestone 7 (separate future scope): Concurrency Lab & Event History GUI pages.
+1. Review `feature/m7-event-history` for merge into `main` (do not merge without explicit user authorization).
+2. **M7.2 (future scope)**: Concurrency Lab GUI page.
