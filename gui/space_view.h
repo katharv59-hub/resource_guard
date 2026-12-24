@@ -69,6 +69,7 @@ typedef struct {
     double   last_cell_width;
     double   last_cell_height;
     uint64_t draw_count;
+    uint64_t last_draw_us;
 } SpaceView;
 
 SpaceView *space_view_create(void);

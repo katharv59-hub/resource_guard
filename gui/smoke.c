@@ -2616,3 +2616,154 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     printf("============================================================\n\n");
     return 0;
 }
+
+static void bench_setup_1d(GuiModel *model, int width) {
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, 1);
+    gui_model_set_draft_total(model, 0, width);
+    gui_model_set_draft_alloc(model, 0, 0, 0);
+    gui_model_set_draft_max(model, 0, 0, width);
+    gui_model_set_draft_alloc(model, 1, 0, 1);
+    gui_model_set_draft_max(model, 1, 0, width);
+    gui_model_auto_calculate_draft_available(model);
+    gui_model_commit_draft(model);
+    int req[BANKER_MAX_RES] = { width - 1 };
+    gui_model_submit_request(model, 0, req, NULL);
+}
+
+static void bench_setup_2d(GuiModel *model, int w, int h) {
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, 2);
+    gui_model_set_draft_total(model, 0, w);
+    gui_model_set_draft_total(model, 1, h);
+    gui_model_set_draft_alloc(model, 0, 0, 0);
+    gui_model_set_draft_max(model, 0, 0, w);
+    gui_model_set_draft_alloc(model, 0, 1, 0);
+    gui_model_set_draft_max(model, 0, 1, h);
+    gui_model_set_draft_alloc(model, 1, 0, 1);
+    gui_model_set_draft_max(model, 1, 0, w);
+    gui_model_set_draft_alloc(model, 1, 1, 1);
+    gui_model_set_draft_max(model, 1, 1, h);
+    gui_model_auto_calculate_draft_available(model);
+    gui_model_commit_draft(model);
+    int req[BANKER_MAX_RES] = { w - 1, h - 1 };
+    gui_model_submit_request(model, 0, req, NULL);
+}
+
+static void run_gtk_bench_case(const char *label, SpaceView *sv, GuiModel *model) {
+    for (int i = 0; i < 3; i++) {
+        space_controller_refresh(&sv->controller, model);
+        space_view_refresh(sv, model);
+        uint64_t prev = sv->draw_count;
+        gtk_widget_queue_draw(sv->drawing_area);
+        wait_for_space_view_draw(sv, prev);
+    }
+
+    double sum_collect = 0.0, max_collect = 0.0;
+    double sum_draw = 0.0, max_draw = 0.0;
+    for (int i = 0; i < 10; i++) {
+        int64_t c0 = g_get_monotonic_time();
+        space_controller_refresh(&sv->controller, model);
+        double c_us = (double)(g_get_monotonic_time() - c0);
+        sum_collect += c_us;
+        if (c_us > max_collect) max_collect = c_us;
+
+        space_view_refresh(sv, model);
+        uint64_t prev = sv->draw_count;
+        gtk_widget_queue_draw(sv->drawing_area);
+        wait_for_space_view_draw(sv, prev);
+        double d_us = (double)sv->last_draw_us;
+        sum_draw += d_us;
+        if (d_us > max_draw) max_draw = d_us;
+    }
+
+    WhyNotReport rpt;
+    memset(&rpt, 0, sizeof(rpt));
+    space_controller_get_report(&sv->controller, &rpt);
+    size_t bits_bytes = (size_t)((rpt.candidate_count + 7ULL) / 8ULL);
+    size_t total_mem = sizeof(SpaceController) + (space_controller_has_data(&sv->controller) ? (sizeof(SpaceModel) + bits_bytes) : 0);
+
+    printf("BENCH %-20s | cand=%6llu | collect_avg=%7.3fms max=%7.3fms | draw_avg=%7.3fms max=%7.3fms | mem=%zu B (bits=%zu B)\n",
+           label,
+           (unsigned long long)rpt.candidate_count,
+           (sum_collect / 10.0) / 1000.0,
+           max_collect / 1000.0,
+           (sum_draw / 10.0) / 1000.0,
+           max_draw / 1000.0,
+           total_mem,
+           bits_bytes);
+}
+
+int gui_benchmark_main(int argc, char *argv[]) {
+    (void)argc;
+    (void)argv;
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    if (!gtk_init_check()) {
+        fprintf(stderr, "FAIL: gtk_init_check() failed for --benchmark.\n");
+        return 1;
+    }
+
+    GtkApplication *app = gui_app_new();
+    GError *err = NULL;
+    if (!g_application_register(G_APPLICATION(app), NULL, &err)) {
+        fprintf(stderr, "FAIL: g_application_register failed: %s\n", err ? err->message : "unknown");
+        if (err) g_error_free(err);
+        g_object_unref(app);
+        return 1;
+    }
+
+    GtkWidget *win = gui_window_new(app);
+    gtk_window_present(GTK_WINDOW(win));
+    for (int i = 0; i < 20; i++) {
+        process_pending_events();
+        if (gtk_widget_get_mapped(win)) break;
+        g_usleep(10000);
+    }
+
+    GtkWidget *stack = gui_window_get_stack(win);
+    GuiModel *model = gui_window_get_model(win);
+    GtkWidget *whynot_page = gtk_stack_get_child_by_name(GTK_STACK(stack), "whynot");
+    WhynotWidgets *ww = gui_whynot_view_get_widgets(whynot_page);
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    for (int i = 0; i < 20; i++) {
+        process_pending_events();
+        g_usleep(10000);
+    }
+
+    printf("=== ResourceGuard M6.4.7 GTK4+Cairo Benchmark (GTK %u.%u.%u, %dx%d viewport) ===\n",
+           gtk_get_major_version(), gtk_get_minor_version(), gtk_get_micro_version(),
+           gtk_widget_get_width(ww->space_view->drawing_area),
+           gtk_widget_get_height(ww->space_view->drawing_area));
+    printf("Note: 1-candidate search (bound=[0]) grants [0] -> WHY_ERR_NOT_UNSAFE; shown alongside min WHY_OK (2).\n");
+
+    /* 1-candidate NO_DATA / empty baseline draw */
+    gui_model_load_demo(model);
+    run_gtk_bench_case("Empty/1-cand NO_DATA", ww->space_view, model);
+
+    bench_setup_1d(model, 2);
+    run_gtk_bench_case("1D min WHY_OK (2)", ww->space_view, model);
+
+    bench_setup_1d(model, 1000);
+    run_gtk_bench_case("1D 1,000", ww->space_view, model);
+
+    bench_setup_2d(model, 10, 100);
+    run_gtk_bench_case("2D 1,000 (10x100)", ww->space_view, model);
+
+    bench_setup_1d(model, 10000);
+    run_gtk_bench_case("1D 10,000", ww->space_view, model);
+
+    bench_setup_2d(model, 100, 100);
+    run_gtk_bench_case("2D 10,000 (100x100)", ww->space_view, model);
+
+    bench_setup_1d(model, 100000);
+    run_gtk_bench_case("1D 100,000", ww->space_view, model);
+
+    bench_setup_2d(model, 100, 1000);
+    run_gtk_bench_case("2D 100,000 (100x1000)", ww->space_view, model);
+
+    gtk_window_destroy(GTK_WINDOW(win));
+    for (int i = 0; i < 10; i++) process_pending_events();
+    g_object_unref(app);
+    return 0;
+}

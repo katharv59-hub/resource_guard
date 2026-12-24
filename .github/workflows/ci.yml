@@ -102,6 +102,14 @@ jobs:
             exit 1
           fi
 
+      - name: Run M6.4.7 Collection & GTK4 Draw Benchmarks
+        run: |
+          make bench_whynot 2>&1 | tee bench.log
+          echo "--- GTK DRAW BENCHMARK ---" | tee -a bench.log
+          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -s "-screen 0 1280x800x24" \
+            ./resourceguard_gui --benchmark 2>&1 | tee -a bench.log
+          echo "::notice::$(cat bench.log | tr '\n' ';')"
+
       - name: Capture Live X11 Window Screenshot
         run: |
           xvfb-run -s "-screen 0 1280x800x24" bash -c '

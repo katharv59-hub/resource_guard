@@ -853,23 +853,7 @@ static void draw_2d_heatmap(SpaceView *sv, cairo_t *cr, int width, int height) {
     cairo_show_text(cr, top_buf);
 }
 
-static void space_view_on_draw(GtkDrawingArea *area,
-                               cairo_t        *cr,
-                               int             width,
-                               int             height,
-                               gpointer        user_data) {
-    (void)area;
-    SpaceView *sv = (SpaceView *)user_data;
-    if (!sv || !cr || width <= 0 || height <= 0) return;
-
-    sv->draw_count++;
-    sv->last_draw_width = width;
-    sv->last_draw_height = height;
-    sv->last_visible_first = -1;
-    sv->last_visible_last = -1;
-    sv->last_visible_first_y = -1;
-    sv->last_visible_last_y = -1;
-
+static void space_view_render_content(SpaceView *sv, cairo_t *cr, int width, int height) {
     /* 1. Non-data / error / 3D+ placeholder states */
     if (!space_controller_has_data(&sv->controller)) {
         if (space_controller_get_engine_status(&sv->controller) == WHY_ERR_SEARCH_SPACE_TOO_LARGE) {
@@ -897,6 +881,29 @@ static void space_view_on_draw(GtkDrawingArea *area,
                              "",
                              0.580, 0.639, 0.722);
     }
+}
+
+static void space_view_on_draw(GtkDrawingArea *area,
+                               cairo_t        *cr,
+                               int             width,
+                               int             height,
+                               gpointer        user_data) {
+    (void)area;
+    SpaceView *sv = (SpaceView *)user_data;
+    if (!sv || !cr || width <= 0 || height <= 0) return;
+
+    int64_t t0 = g_get_monotonic_time();
+    sv->draw_count++;
+    sv->last_draw_width = width;
+    sv->last_draw_height = height;
+    sv->last_visible_first = -1;
+    sv->last_visible_last = -1;
+    sv->last_visible_first_y = -1;
+    sv->last_visible_last_y = -1;
+
+    space_view_render_content(sv, cr, width, height);
+    int64_t dt = g_get_monotonic_time() - t0;
+    sv->last_draw_us = (dt > 0) ? (uint64_t)dt : 0ULL;
 }
 
 static bool hit_test_cell(const SpaceView *sv, double px, double py, int *out_x, int *out_y) {

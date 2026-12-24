@@ -83,6 +83,11 @@ test_space_controller_asan: tests/test_space_controller.c gui/space_controller.c
 	$(CC) $(CFLAGS) -Igui -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_space_controller.c gui/space_controller.c gui/space_model.c gui/model.c $(ENGINE) -o $@
 	./test_space_controller_asan
 
+# --- M6.4.7 Collection & Memory Benchmark (pure C11) ---
+bench_whynot: tests/bench_whynot.c gui/space_controller.c gui/space_model.c gui/model.c $(ENGINE) $(HDRS) gui/space_controller.h gui/space_model.h gui/model.h
+	$(CC) $(CFLAGS) -Igui tests/bench_whynot.c gui/space_controller.c gui/space_model.c gui/model.c $(ENGINE) -o $@
+	./bench_whynot
+
 # --- GTK4 Desktop Application target (Linux only) ---
 gui: $(GUI_BIN)
 
@@ -95,8 +100,9 @@ test_gui: $(GUI_BIN)
 clean:
 	rm -f banker_cli test_banker test_banker_asan test_banker_ubsan \
 	      test_threading test_threading_asan test_threading_ubsan test_threading_tsan \
-	      test_model test_space_model test_space_controller test_space_controller_asan $(GUI_BIN)
+	      test_model test_space_model test_space_controller test_space_controller_asan \
+	      bench_whynot $(GUI_BIN)
 
 .PHONY: all test ubsan sanitize demo clean gui test_gui test_model test_space_model \
-        test_space_controller test_space_controller_asan \
+        test_space_controller test_space_controller_asan bench_whynot \
         test_threads test_threads_ubsan tsan test_threads_sanitize
