@@ -44,6 +44,7 @@ GtkWidget *gui_window_new(GtkApplication *app) {
     GtkWidget *stack = gtk_stack_new();
     gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
     gtk_stack_set_transition_duration(GTK_STACK(stack), 150);
+    gtk_stack_set_hhomogeneous(GTK_STACK(stack), FALSE);
     gtk_widget_set_hexpand(stack, TRUE);
     gtk_widget_set_vexpand(stack, TRUE);
 

@@ -74,6 +74,15 @@ static GtkWidget *wrap_in_scrolled_window(GtkWidget *content_box) {
     return scrolled;
 }
 
+static GtkWidget *wrap_grid_horizontal(GtkWidget *grid) {
+    GtkWidget *scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled),
+                                   GTK_POLICY_AUTOMATIC,
+                                   GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), grid);
+    return scrolled;
+}
+
 /* ------------------------------------------------------------------ */
 /*  1. Dashboard Page (Live Telemetry & Safety State)                  */
 /* ------------------------------------------------------------------ */
@@ -832,7 +841,7 @@ GtkWidget *gui_page_resources_create(GuiModel *model, GtkWidget *window) {
     w->grid_vectors = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(w->grid_vectors), 8);
     gtk_grid_set_column_spacing(GTK_GRID(w->grid_vectors), 8);
-    gtk_box_append(GTK_BOX(dim_card), w->grid_vectors);
+    gtk_box_append(GTK_BOX(dim_card), wrap_grid_horizontal(w->grid_vectors));
 
     gtk_box_append(GTK_BOX(page_box), dim_card);
 
@@ -842,7 +851,7 @@ GtkWidget *gui_page_resources_create(GuiModel *model, GtkWidget *window) {
     w->grid_alloc = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(w->grid_alloc), 6);
     gtk_grid_set_column_spacing(GTK_GRID(w->grid_alloc), 6);
-    gtk_box_append(GTK_BOX(alloc_card), w->grid_alloc);
+    gtk_box_append(GTK_BOX(alloc_card), wrap_grid_horizontal(w->grid_alloc));
     gtk_box_append(GTK_BOX(page_box), alloc_card);
 
     /* Maximum Demand Matrix Card */
@@ -851,7 +860,7 @@ GtkWidget *gui_page_resources_create(GuiModel *model, GtkWidget *window) {
     w->grid_max = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(w->grid_max), 6);
     gtk_grid_set_column_spacing(GTK_GRID(w->grid_max), 6);
-    gtk_box_append(GTK_BOX(max_card), w->grid_max);
+    gtk_box_append(GTK_BOX(max_card), wrap_grid_horizontal(w->grid_max));
     gtk_box_append(GTK_BOX(page_box), max_card);
 
     /* Need Matrix Card (READ-ONLY) */
@@ -860,7 +869,7 @@ GtkWidget *gui_page_resources_create(GuiModel *model, GtkWidget *window) {
     w->grid_need = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(w->grid_need), 6);
     gtk_grid_set_column_spacing(GTK_GRID(w->grid_need), 6);
-    gtk_box_append(GTK_BOX(need_card), w->grid_need);
+    gtk_box_append(GTK_BOX(need_card), wrap_grid_horizontal(w->grid_need));
     gtk_box_append(GTK_BOX(page_box), need_card);
 
     /* Validation & Commit Banner */
