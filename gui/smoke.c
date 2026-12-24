@@ -2302,6 +2302,8 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     printf("[CHECK 14/15] Testing 3D+ resource slices, axis selectors, pinned controls, out-of-slice jumps & zero engine rerun...\n");
 
     /* 14.1 3D demo P4 [3, 3, 0]: comp_max [3,2,1] is initially out of slice R2=0 */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
     gui_model_load_demo(model);
     process_pending_events();
     int req_slice_3d[BANKER_MAX_RES] = {3, 3, 0};
