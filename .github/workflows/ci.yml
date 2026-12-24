@@ -260,3 +260,151 @@ jobs:
           name: gtk4-1d-spectrum-screenshot
           path: spectrum.png
           if-no-files-found: error
+
+      - name: Capture 2D Heatmap Screenshot
+        run: |
+          xvfb-run -s "-screen 0 1280x800x24" bash -c '
+            set -e
+            openbox &
+            OB_PID=$!
+            sleep 1
+
+            GDK_BACKEND=x11 GSK_RENDERER=cairo ./resourceguard_gui --demo-2d &
+            GUI_PID=$!
+            sleep 3
+
+            if ! kill -0 $GUI_PID 2>/dev/null; then
+              echo "ERROR: resourceguard_gui --demo-2d crashed or exited unexpectedly!"
+              exit 1
+            fi
+
+            scrot -z heatmap2d.png
+
+            kill -TERM $GUI_PID 2>/dev/null || true
+            wait $GUI_PID 2>/dev/null || true
+            kill -TERM $OB_PID 2>/dev/null || true
+          '
+
+      - name: Validate 2D Heatmap Screenshot
+        run: |
+          python3 -c "
+          import sys, os
+          from PIL import Image
+
+          target = 'heatmap2d.png'
+          if not os.path.exists(target):
+              print(f'FAILURE: {target} was not generated.')
+              sys.exit(1)
+
+          size = os.path.getsize(target)
+          print(f'Inspecting {target}: file size = {size} bytes')
+          if size < 1000:
+              print(f'FAILURE: {target} is suspiciously small ({size} bytes).')
+              sys.exit(1)
+
+          img = Image.open(target).convert('RGB')
+          colors = img.getcolors(maxcolors=200000)
+          n_colors = len(colors) if colors else 200000
+          print(f'Dimensions: {img.size}, Unique colors: {n_colors}')
+          if n_colors < 15:
+              print(f'FAILURE: {target} lacks visual structure ({n_colors} colors).')
+              sys.exit(1)
+
+          has_safe_green = False
+          has_unsafe_warm = False
+          for (r, g, b) in img.getdata():
+              if g > 120 and g > r + 30:
+                  has_safe_green = True
+              if r > 120 and r > b + 30:
+                  has_unsafe_warm = True
+              if has_safe_green and has_unsafe_warm:
+                  break
+
+          if not has_safe_green or not has_unsafe_warm:
+              print(f'FAILURE: 2D heatmap screenshot missing expected safe/unsafe colors (safe={has_safe_green}, warm={has_unsafe_warm}).')
+              sys.exit(1)
+
+          print(f'VALIDATION SUCCESS: {target} contains rendered 2D heatmap (safe={has_safe_green}, warm={has_unsafe_warm}, {n_colors} colors).')
+          "
+
+      - name: Upload 2D Heatmap Screenshot
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: gtk4-2d-heatmap-screenshot
+          path: heatmap2d.png
+          if-no-files-found: error
+
+      - name: Capture 3D Slice Screenshot
+        run: |
+          xvfb-run -s "-screen 0 1280x800x24" bash -c '
+            set -e
+            openbox &
+            OB_PID=$!
+            sleep 1
+
+            GDK_BACKEND=x11 GSK_RENDERER=cairo ./resourceguard_gui --demo-slice &
+            GUI_PID=$!
+            sleep 3
+
+            if ! kill -0 $GUI_PID 2>/dev/null; then
+              echo "ERROR: resourceguard_gui --demo-slice crashed or exited unexpectedly!"
+              exit 1
+            fi
+
+            scrot -z slice3d.png
+
+            kill -TERM $GUI_PID 2>/dev/null || true
+            wait $GUI_PID 2>/dev/null || true
+            kill -TERM $OB_PID 2>/dev/null || true
+          '
+
+      - name: Validate 3D Slice Screenshot
+        run: |
+          python3 -c "
+          import sys, os
+          from PIL import Image
+
+          target = 'slice3d.png'
+          if not os.path.exists(target):
+              print(f'FAILURE: {target} was not generated.')
+              sys.exit(1)
+
+          size = os.path.getsize(target)
+          print(f'Inspecting {target}: file size = {size} bytes')
+          if size < 1000:
+              print(f'FAILURE: {target} is suspiciously small ({size} bytes).')
+              sys.exit(1)
+
+          img = Image.open(target).convert('RGB')
+          colors = img.getcolors(maxcolors=200000)
+          n_colors = len(colors) if colors else 200000
+          print(f'Dimensions: {img.size}, Unique colors: {n_colors}')
+          if n_colors < 15:
+              print(f'FAILURE: {target} lacks visual structure ({n_colors} colors).')
+              sys.exit(1)
+
+          has_safe_green = False
+          has_unsafe_warm = False
+          for (r, g, b) in img.getdata():
+              if g > 120 and g > r + 30:
+                  has_safe_green = True
+              if r > 120 and r > b + 30:
+                  has_unsafe_warm = True
+              if has_safe_green and has_unsafe_warm:
+                  break
+
+          if not has_safe_green or not has_unsafe_warm:
+              print(f'FAILURE: 3D slice screenshot missing expected safe/unsafe colors (safe={has_safe_green}, warm={has_unsafe_warm}).')
+              sys.exit(1)
+
+          print(f'VALIDATION SUCCESS: {target} contains rendered 3D slice (safe={has_safe_green}, warm={has_unsafe_warm}, {n_colors} colors).')
+          "
+
+      - name: Upload 3D Slice Screenshot
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: gtk4-slice-screenshot
+          path: slice3d.png
+          if-no-files-found: error

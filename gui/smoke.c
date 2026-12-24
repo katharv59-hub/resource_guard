@@ -1851,7 +1851,7 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
 
-    /* 12.2 2+ resources message */
+    /* 12.2 Unsupported 0-dim / empty transition before 1D check (3+ slices are verified in CHECK 14) */
     gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
     process_pending_events();
     int req_3d_smoke[BANKER_MAX_RES] = {3, 3, 0};
@@ -1863,10 +1863,10 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     }
     gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
     process_pending_events();
-    const char *msg_2d = space_view_get_status_text(ww->space_view);
-    if (!msg_2d || !strstr(msg_2d, "not implemented yet")) {
-        fprintf(stderr, "FAIL: Expected 'not implemented yet' for 3D rejection, got '%s'.\n",
-                msg_2d ? msg_2d : "<null>");
+    if (strcmp(space_view_get_badge_text(ww->space_view), "3D+ SLICE") != 0 ||
+        space_controller_get_dimension_count(&ww->space_view->controller) != 3) {
+        fprintf(stderr, "FAIL: Expected '3D+ SLICE' badge for 3D rejection, got '%s'.\n",
+                space_view_get_badge_text(ww->space_view));
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
@@ -2297,8 +2297,169 @@ int gui_smoke_test_main(int argc, char *argv[]) {
 
     printf("  -> OK: 2D heatmap, bottom-left origin, unsafe max, wide/tall/99,856-cell virtualized scrolling & full-vector readout verified.\n");
 
-    /* CHECK 14/14: Page Removal, Dynamic Recreation & Observer Disposal */
-    printf("[CHECK 14/14] Testing dynamic page removal, recreation, and observer lifecycle...\n");
+    /* CHECK 14/15: 3+ Resource Slices, Axis/Pin Selectors, Out-of-Slice Jump & 4D Slice (M6.4.5) */
+    printf("[CHECK 14/15] Testing 3D+ resource slices, axis selectors, pinned controls, out-of-slice jumps & zero engine rerun...\n");
+
+    /* 14.1 3D demo P4 [3, 3, 0]: comp_max [3,2,1] is initially out of slice R2=0 */
+    gui_model_load_demo(model);
+    process_pending_events();
+    int req_slice_3d[BANKER_MAX_RES] = {3, 3, 0};
+    if (gui_model_submit_request(model, 4, req_slice_3d, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE on 3D slice demo rejection.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    uint64_t draws_slice_init = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_slice_init);
+
+    if (strcmp(space_view_get_badge_text(ww->space_view), "3D+ SLICE") != 0 ||
+        !gtk_widget_get_visible(ww->space_view->slice_controls_box) ||
+        gtk_widget_get_visible(ww->space_view->pin_wraps[0]) ||
+        gtk_widget_get_visible(ww->space_view->pin_wraps[1]) ||
+        !gtk_widget_get_visible(ww->space_view->pin_wraps[2]) ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R2=0") ||
+        !gtk_widget_get_visible(ww->space_view->out_of_slice_box) ||
+        gtk_widget_get_visible(ww->space_view->row_oos_rejected) ||
+        gtk_widget_get_visible(ww->space_view->row_oos_nearest) ||
+        !gtk_widget_get_visible(ww->space_view->row_oos_comp_max)) {
+        fprintf(stderr, "FAIL: Initial 3D slice controls or out-of-slice indicator mismatch (pinned='%s').\n",
+                space_view_get_pinned_summary(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    const SpaceModel *model_ptr_3d = ww->space_view->controller.model;
+
+    /* Click Jump to Max Slice -> moves to R2=1, now rejected and nearest_safe are out of slice */
+    uint64_t draws_jump_max = ww->space_view->draw_count;
+    g_signal_emit_by_name(ww->space_view->btn_jump_comp_max, "clicked");
+    wait_for_space_view_draw(ww->space_view, draws_jump_max);
+    if (ww->space_view->controller.model != model_ptr_3d ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R2=1") ||
+        gtk_widget_get_visible(ww->space_view->row_oos_comp_max) ||
+        !gtk_widget_get_visible(ww->space_view->row_oos_rejected) ||
+        !gtk_widget_get_visible(ww->space_view->row_oos_nearest)) {
+        fprintf(stderr, "FAIL: Jump to Comp. Max slice failed (pinned='%s').\n",
+                space_view_get_pinned_summary(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* Click Jump to Rejected Slice -> returns to R2=0 */
+    uint64_t draws_jump_rej = ww->space_view->draw_count;
+    g_signal_emit_by_name(ww->space_view->btn_jump_rejected, "clicked");
+    wait_for_space_view_draw(ww->space_view, draws_jump_rej);
+    if (ww->space_view->controller.model != model_ptr_3d ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R2=0") ||
+        gtk_widget_get_visible(ww->space_view->row_oos_rejected) ||
+        !gtk_widget_get_visible(ww->space_view->row_oos_comp_max)) {
+        fprintf(stderr, "FAIL: Jump to Rejected slice failed (pinned='%s').\n",
+                space_view_get_pinned_summary(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* Reject identical X/Y axis selection without altering slice */
+    if (space_view_set_axes(ww->space_view, 1, 1)) {
+        fprintf(stderr, "FAIL: Identical axis_x == axis_y should be rejected.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* Switch axes to (R0, R2): R1 becomes pinned to rejected[1]=3 cleanly with zero engine rerun */
+    uint64_t draws_axes = ww->space_view->draw_count;
+    if (!space_view_set_axes(ww->space_view, 0, 2)) {
+        fprintf(stderr, "FAIL: Valid axis swap (0, 2) failed.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    wait_for_space_view_draw(ww->space_view, draws_axes);
+    if (ww->space_view->controller.model != model_ptr_3d ||
+        !gtk_widget_get_visible(ww->space_view->pin_wraps[1]) ||
+        gtk_widget_get_visible(ww->space_view->pin_wraps[0]) ||
+        gtk_widget_get_visible(ww->space_view->pin_wraps[2]) ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R1=3") ||
+        !space_view_hover_cell_2d(ww->space_view, 3, 1) ||
+        !strstr(space_view_get_readout_text(ww->space_view), "req=[3, 3, 1]")) {
+        fprintf(stderr, "FAIL: Swapped-axis 3D slice state/readout failed (pinned='%s', readout='%s').\n",
+                space_view_get_pinned_summary(ww->space_view),
+                space_view_get_readout_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 14.2 4-resource space with 2 pinned spin controls (zero engine rerun) */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, 4);
+    for (int r = 0; r < 4; r++) {
+        gui_model_set_draft_total(model, r, 4);
+        gui_model_set_draft_alloc(model, 0, r, 0);
+        gui_model_set_draft_max(model, 0, r, (r < 2) ? 4 : 3);
+        gui_model_set_draft_alloc(model, 1, r, 1);
+        gui_model_set_draft_max(model, 1, r, 4);
+    }
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit 4D slice scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_4d[BANKER_MAX_RES] = {2, 2, 1, 1};
+    if (gui_model_submit_request(model, 0, req_4d, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE on 4D scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    uint64_t draws_4d = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_4d);
+    const SpaceModel *model_ptr_4d = ww->space_view->controller.model;
+    if (space_controller_get_dimension_count(&ww->space_view->controller) != 4 ||
+        gtk_widget_get_visible(ww->space_view->pin_wraps[0]) ||
+        gtk_widget_get_visible(ww->space_view->pin_wraps[1]) ||
+        !gtk_widget_get_visible(ww->space_view->pin_wraps[2]) ||
+        !gtk_widget_get_visible(ww->space_view->pin_wraps[3]) ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R2=1") ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R3=1")) {
+        fprintf(stderr, "FAIL: 4D initial slice pin controls mismatch (pinned='%s').\n",
+                space_view_get_pinned_summary(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    uint64_t draws_spin = ww->space_view->draw_count;
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ww->space_view->pin_spins[2]), 0.0);
+    wait_for_space_view_draw(ww->space_view, draws_spin);
+    if (ww->space_view->controller.model != model_ptr_4d ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R2=0") ||
+        !strstr(space_view_get_pinned_summary(ww->space_view), "R3=1") ||
+        !space_view_hover_cell_2d(ww->space_view, 0, 0) ||
+        !strstr(space_view_get_readout_text(ww->space_view), "req=[0, 0, 0, 1]")) {
+        fprintf(stderr, "FAIL: 4D spin control update failed (pinned='%s', readout='%s').\n",
+                space_view_get_pinned_summary(ww->space_view),
+                space_view_get_readout_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    printf("  -> OK: 3D/4D resource slices, axis swaps, bounded pin controls, out-of-slice jumps & zero engine rerun verified.\n");
+
+    /* CHECK 15/15: Page Removal, Dynamic Recreation & Observer Disposal */
+    printf("[CHECK 15/15] Testing dynamic page removal, recreation, and observer lifecycle...\n");
 
     /* Ensure demo baseline is active */
     gui_model_load_demo(model);
@@ -2380,7 +2541,7 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     printf("  -> OK: Dynamic page removal, recreation, and complete observer cleanup verified.\n");
 
     printf("\n============================================================\n");
-    printf(" ALL 14 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
+    printf(" ALL 15 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
     printf("============================================================\n\n");
     return 0;
 }

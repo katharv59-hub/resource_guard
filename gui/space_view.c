@@ -156,7 +156,7 @@ static void update_adjustment(SpaceView *sv, int widget_w, int widget_h) {
         return;
     }
 
-    if (dim_count == 2) {
+    if (dim_count >= 2) {
         SpaceView2D view;
         if (!space_controller_get_2d_view(&sv->controller, &view) ||
             view.width <= 0 || view.height <= 0) {
@@ -349,7 +349,7 @@ static void update_readout_label(SpaceView *sv) {
         return;
     }
 
-    if (dim_count == 2) {
+    if (dim_count >= 2) {
         SpaceView2D view;
         if (!space_controller_get_2d_view(&sv->controller, &view)) {
             gtk_label_set_text(GTK_LABEL(sv->label_readout), "");
@@ -885,16 +885,13 @@ static void space_view_on_draw(GtkDrawingArea *area,
     int dim_count = space_controller_get_dimension_count(&sv->controller);
     if (dim_count == 1) {
         draw_1d_spectrum(sv, cr, width, height);
-    } else if (dim_count == 2) {
+    } else if (dim_count >= 2) {
         draw_2d_heatmap(sv, cr, width, height);
     } else {
-        char detail[96];
-        snprintf(detail, sizeof(detail),
-                 "Active rejection has %d resources (3+ slice UI comes in M6.4.5).", dim_count);
         draw_centered_notice(cr, width, height,
-                             "3+ resource slice view not implemented yet",
-                             detail,
-                             0.220, 0.741, 0.973); /* #38bdf8 */
+                             "Unsupported Resource Dimension",
+                             "",
+                             0.580, 0.639, 0.722);
     }
 }
 
@@ -922,7 +919,7 @@ static bool hit_test_cell(const SpaceView *sv, double px, double py, int *out_x,
         return true;
     }
 
-    if (dim_count == 2) {
+    if (dim_count >= 2) {
         if (widget_h <= 0) return false;
         SpaceView2D view;
         if (!space_controller_get_2d_view(&sv->controller, &view) ||
@@ -1060,6 +1057,57 @@ static GtkWidget *make_legend_chip(const char *text, const char *css_class) {
     return lbl;
 }
 
+static void apply_active_view_ui(SpaceView *sv, const char *override_note);
+
+static void on_axis_dropdown_changed(GObject *dropdown, GParamSpec *pspec, gpointer user_data) {
+    (void)dropdown;
+    (void)pspec;
+    SpaceView *sv = (SpaceView *)user_data;
+    if (!sv || sv->updating_slice_controls || !space_controller_has_data(&sv->controller)) return;
+
+    int sel_x = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(sv->dropdown_axis_x));
+    int sel_y = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(sv->dropdown_axis_y));
+    if (space_controller_set_axes(&sv->controller, sel_x, sel_y)) {
+        sv->has_hover = false;
+        sv->has_selected = false;
+        sv->pending_2d_origin_scroll = true;
+        apply_active_view_ui(sv, NULL);
+    } else {
+        apply_active_view_ui(sv, "Axis selection rejected (X and Y must be distinct valid resources).");
+    }
+}
+
+static void on_pin_spin_changed(GtkSpinButton *spin, gpointer user_data) {
+    SpaceView *sv = (SpaceView *)user_data;
+    if (!sv || sv->updating_slice_controls || !space_controller_has_data(&sv->controller)) return;
+
+    int res = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(spin), "res-idx"));
+    int val = (int)round(gtk_spin_button_get_value(spin));
+    if (space_controller_set_pin(&sv->controller, res, val)) {
+        sv->has_hover = false;
+        sv->has_selected = false;
+        sv->pending_2d_origin_scroll = true;
+        apply_active_view_ui(sv, NULL);
+    } else {
+        apply_active_view_ui(sv, "Pin value out of search bound; preserved current slice.");
+    }
+}
+
+static void on_btn_jump_rejected_clicked(GtkWidget *btn, gpointer user_data) {
+    (void)btn;
+    space_view_jump_to_rejected((SpaceView *)user_data);
+}
+
+static void on_btn_jump_nearest_clicked(GtkWidget *btn, gpointer user_data) {
+    (void)btn;
+    space_view_jump_to_nearest((SpaceView *)user_data);
+}
+
+static void on_btn_jump_comp_max_clicked(GtkWidget *btn, gpointer user_data) {
+    (void)btn;
+    space_view_jump_to_comp_max((SpaceView *)user_data);
+}
+
 SpaceView *space_view_create(void) {
     SpaceView *sv = g_new0(SpaceView, 1);
     space_controller_init(&sv->controller);
@@ -1104,6 +1152,90 @@ SpaceView *space_view_create(void) {
     gtk_box_append(GTK_BOX(sv->legend_box), sv->chip_comp_max);
     gtk_widget_set_visible(sv->legend_box, FALSE);
     gtk_box_append(GTK_BOX(sv->root), sv->legend_box);
+
+    /* 3+ Resource Slice Controls (visible only when dim_count >= 3) */
+    sv->slice_controls_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+
+    GtkWidget *axes_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    const char *init_axes[] = { "R0", "R1", "R2", NULL };
+    gtk_box_append(GTK_BOX(axes_row), gtk_label_new("X Axis:"));
+    sv->dropdown_axis_x = gtk_drop_down_new_from_strings(init_axes);
+    g_signal_connect(sv->dropdown_axis_x, "notify::selected", G_CALLBACK(on_axis_dropdown_changed), sv);
+    gtk_box_append(GTK_BOX(axes_row), sv->dropdown_axis_x);
+
+    gtk_box_append(GTK_BOX(axes_row), gtk_label_new("Y Axis:"));
+    sv->dropdown_axis_y = gtk_drop_down_new_from_strings(init_axes);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(sv->dropdown_axis_y), 1);
+    g_signal_connect(sv->dropdown_axis_y, "notify::selected", G_CALLBACK(on_axis_dropdown_changed), sv);
+    gtk_box_append(GTK_BOX(axes_row), sv->dropdown_axis_y);
+
+    sv->label_pinned_summary = gtk_label_new("");
+    gtk_widget_add_css_class(sv->label_pinned_summary, "mono-text");
+    gtk_label_set_wrap(GTK_LABEL(sv->label_pinned_summary), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(sv->label_pinned_summary), 0.0f);
+    gtk_widget_set_hexpand(sv->label_pinned_summary, TRUE);
+    gtk_box_append(GTK_BOX(axes_row), sv->label_pinned_summary);
+    gtk_box_append(GTK_BOX(sv->slice_controls_box), axes_row);
+
+    sv->pins_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    for (int j = 0; j < BANKER_MAX_RES; j++) {
+        sv->pin_wraps[j] = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        char lbl[32];
+        snprintf(lbl, sizeof(lbl), "Pin R%d:", j);
+        sv->pin_labels[j] = gtk_label_new(lbl);
+        gtk_widget_add_css_class(sv->pin_labels[j], "mono-text");
+
+        sv->pin_spins[j] = gtk_spin_button_new_with_range(0.0, 0.0, 1.0);
+        g_object_set_data(G_OBJECT(sv->pin_spins[j]), "res-idx", GINT_TO_POINTER(j));
+        g_signal_connect(sv->pin_spins[j], "value-changed", G_CALLBACK(on_pin_spin_changed), sv);
+
+        gtk_box_append(GTK_BOX(sv->pin_wraps[j]), sv->pin_labels[j]);
+        gtk_box_append(GTK_BOX(sv->pin_wraps[j]), sv->pin_spins[j]);
+        gtk_widget_set_visible(sv->pin_wraps[j], FALSE);
+        gtk_box_append(GTK_BOX(sv->pins_row), sv->pin_wraps[j]);
+    }
+    gtk_box_append(GTK_BOX(sv->slice_controls_box), sv->pins_row);
+
+    sv->out_of_slice_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+
+    sv->row_oos_rejected = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    sv->lbl_oos_rejected = gtk_label_new("");
+    gtk_widget_add_css_class(sv->lbl_oos_rejected, "mono-text");
+    gtk_widget_set_hexpand(sv->lbl_oos_rejected, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(sv->lbl_oos_rejected), 0.0f);
+    sv->btn_jump_rejected = gtk_button_new_with_label("Jump to Rejected Slice");
+    g_signal_connect(sv->btn_jump_rejected, "clicked", G_CALLBACK(on_btn_jump_rejected_clicked), sv);
+    gtk_box_append(GTK_BOX(sv->row_oos_rejected), sv->lbl_oos_rejected);
+    gtk_box_append(GTK_BOX(sv->row_oos_rejected), sv->btn_jump_rejected);
+    gtk_box_append(GTK_BOX(sv->out_of_slice_box), sv->row_oos_rejected);
+
+    sv->row_oos_nearest = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    sv->lbl_oos_nearest = gtk_label_new("");
+    gtk_widget_add_css_class(sv->lbl_oos_nearest, "mono-text");
+    gtk_widget_set_hexpand(sv->lbl_oos_nearest, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(sv->lbl_oos_nearest), 0.0f);
+    sv->btn_jump_nearest = gtk_button_new_with_label("Jump to Nearest Slice");
+    g_signal_connect(sv->btn_jump_nearest, "clicked", G_CALLBACK(on_btn_jump_nearest_clicked), sv);
+    gtk_box_append(GTK_BOX(sv->row_oos_nearest), sv->lbl_oos_nearest);
+    gtk_box_append(GTK_BOX(sv->row_oos_nearest), sv->btn_jump_nearest);
+    gtk_box_append(GTK_BOX(sv->out_of_slice_box), sv->row_oos_nearest);
+
+    sv->row_oos_comp_max = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    sv->lbl_oos_comp_max = gtk_label_new("");
+    gtk_widget_add_css_class(sv->lbl_oos_comp_max, "mono-text");
+    gtk_widget_set_hexpand(sv->lbl_oos_comp_max, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(sv->lbl_oos_comp_max), 0.0f);
+    sv->btn_jump_comp_max = gtk_button_new_with_label("Jump to Max Slice");
+    g_signal_connect(sv->btn_jump_comp_max, "clicked", G_CALLBACK(on_btn_jump_comp_max_clicked), sv);
+    gtk_box_append(GTK_BOX(sv->row_oos_comp_max), sv->lbl_oos_comp_max);
+    gtk_box_append(GTK_BOX(sv->row_oos_comp_max), sv->btn_jump_comp_max);
+    gtk_box_append(GTK_BOX(sv->out_of_slice_box), sv->row_oos_comp_max);
+
+    gtk_widget_set_visible(sv->out_of_slice_box, FALSE);
+    gtk_box_append(GTK_BOX(sv->slice_controls_box), sv->out_of_slice_box);
+
+    gtk_widget_set_visible(sv->slice_controls_box, FALSE);
+    gtk_box_append(GTK_BOX(sv->root), sv->slice_controls_box);
 
     /* Viewport-bounded DrawingArea + horizontal/vertical virtualized scrollbars */
     sv->canvas_grid = gtk_grid_new();
@@ -1185,32 +1317,109 @@ static void update_comp_max_legend(SpaceView *sv) {
     }
 }
 
-void space_view_refresh(SpaceView *sv, GuiModel *m) {
-    if (!sv) return;
+static void sync_slice_controls(SpaceView *sv, const SpaceView2D *view, const WhyNotReport *rpt) {
+    if (!sv || !sv->slice_controls_box) return;
 
-    if (!m || !m->is_loaded || !gui_model_has_why_not(m)) {
-        space_controller_clear(&sv->controller);
-        sv->has_hover = false;
-        sv->has_selected = false;
-        sv->pending_2d_origin_scroll = false;
-        set_badge_style(sv->badge_state, "NO DATA", "badge-muted");
-        gtk_label_set_text(GTK_LABEL(sv->label_status), "No request-space diagnostic data available.");
-        gtk_widget_set_visible(sv->legend_box, FALSE);
-        gtk_widget_set_visible(sv->label_readout, FALSE);
-        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sv->drawing_area), SPACE_VIEW_CANVAS_H);
-        update_adjustment(sv, gtk_widget_get_width(sv->drawing_area),
-                          gtk_widget_get_height(sv->drawing_area));
-        gtk_widget_queue_draw(sv->drawing_area);
+    int dim_count = space_controller_has_data(&sv->controller)
+                  ? space_controller_get_dimension_count(&sv->controller)
+                  : 0;
+
+    if (dim_count < 3 || !view || !rpt) {
+        gtk_widget_set_visible(sv->slice_controls_box, FALSE);
+        gtk_widget_set_visible(sv->out_of_slice_box, FALSE);
+        if (sv->label_pinned_summary) {
+            gtk_label_set_text(GTK_LABEL(sv->label_pinned_summary), "");
+        }
         return;
     }
 
-    if (!space_controller_sync_model_state(&sv->controller, m)) {
-        sv->has_hover = false;
-        sv->has_selected = false;
-        space_controller_refresh(&sv->controller, m);
-        gtk_adjustment_set_value(sv->hadj, 0.0);
-        sv->pending_2d_origin_scroll = true;
+    sv->updating_slice_controls = true;
+
+    if (sv->configured_dim_count != dim_count) {
+        char names[BANKER_MAX_RES][16];
+        const char *ptrs[BANKER_MAX_RES + 1];
+        for (int j = 0; j < dim_count && j < BANKER_MAX_RES; j++) {
+            snprintf(names[j], sizeof(names[j]), "R%d", j);
+            ptrs[j] = names[j];
+        }
+        ptrs[dim_count] = NULL;
+        GtkStringList *sl = gtk_string_list_new(ptrs);
+        gtk_drop_down_set_model(GTK_DROP_DOWN(sv->dropdown_axis_x), G_LIST_MODEL(sl));
+        gtk_drop_down_set_model(GTK_DROP_DOWN(sv->dropdown_axis_y), G_LIST_MODEL(sl));
+        g_object_unref(sl);
+        sv->configured_dim_count = dim_count;
     }
+
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(sv->dropdown_axis_x), (guint)view->spec.axis_x);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(sv->dropdown_axis_y), (guint)view->spec.axis_y);
+
+    char pinned_buf[256] = "Pinned:";
+    size_t ppos = strlen(pinned_buf);
+    int pinned_shown = 0;
+
+    for (int j = 0; j < BANKER_MAX_RES; j++) {
+        bool is_pinned = (j < dim_count && j != view->spec.axis_x && j != view->spec.axis_y);
+        gtk_widget_set_visible(sv->pin_wraps[j], is_pinned);
+        if (!is_pinned) continue;
+
+        int bound = rpt->search_bound[j];
+        int val = view->spec.pinned[j];
+
+        char lbl[40];
+        snprintf(lbl, sizeof(lbl), "Pin R%d (0..%d):", j, bound);
+        gtk_label_set_text(GTK_LABEL(sv->pin_labels[j]), lbl);
+        gtk_spin_button_set_range(GTK_SPIN_BUTTON(sv->pin_spins[j]), 0.0, (double)bound);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sv->pin_spins[j]), (double)val);
+
+        int n = snprintf(pinned_buf + ppos, sizeof(pinned_buf) - ppos,
+                         "%s R%d=%d (0..%d)", pinned_shown > 0 ? "," : "", j, val, bound);
+        if (n > 0 && ppos + (size_t)n < sizeof(pinned_buf)) {
+            ppos += (size_t)n;
+        }
+        pinned_shown++;
+    }
+    gtk_label_set_text(GTK_LABEL(sv->label_pinned_summary), pinned_buf);
+
+    /* Out-of-slice marker indicators & jump buttons */
+    int rej_pid = -1, rej_m = 0;
+    int rej_vec[BANKER_MAX_RES] = {0};
+    bool has_rej = space_controller_get_rejected_request(&sv->controller, &rej_pid, rej_vec, &rej_m);
+    bool show_rej_oos = has_rej && !view->rejected_in_slice;
+    bool show_near_oos = rpt->has_nearest_safe_request && !view->nearest_safe_in_slice;
+    bool show_max_oos = rpt->has_safe_request && !view->comp_max_in_slice;
+
+    if (show_rej_oos) {
+        char vbuf[96], msg[192];
+        format_vec_inline(rej_vec, dim_count, vbuf, sizeof(vbuf));
+        snprintf(msg, sizeof(msg), "Rejected R=%s is outside current slice.", vbuf);
+        gtk_label_set_text(GTK_LABEL(sv->lbl_oos_rejected), msg);
+    }
+    if (show_near_oos) {
+        char vbuf[96], msg[192];
+        format_vec_inline(rpt->nearest_safe_request, dim_count, vbuf, sizeof(vbuf));
+        snprintf(msg, sizeof(msg), "Nearest Safe N=%s is outside current slice.", vbuf);
+        gtk_label_set_text(GTK_LABEL(sv->lbl_oos_nearest), msg);
+    }
+    if (show_max_oos) {
+        char vbuf[96], msg[192];
+        format_vec_inline(rpt->componentwise_max, dim_count, vbuf, sizeof(vbuf));
+        snprintf(msg, sizeof(msg), "Comp. Max %s=%s (%s) is outside current slice.",
+                 rpt->componentwise_max_is_safe ? "M" : "M!",
+                 vbuf, rpt->componentwise_max_is_safe ? "Safe" : "UNSAFE");
+        gtk_label_set_text(GTK_LABEL(sv->lbl_oos_comp_max), msg);
+    }
+
+    gtk_widget_set_visible(sv->row_oos_rejected, show_rej_oos);
+    gtk_widget_set_visible(sv->row_oos_nearest, show_near_oos);
+    gtk_widget_set_visible(sv->row_oos_comp_max, show_max_oos);
+    gtk_widget_set_visible(sv->out_of_slice_box, show_rej_oos || show_near_oos || show_max_oos);
+    gtk_widget_set_visible(sv->slice_controls_box, TRUE);
+
+    sv->updating_slice_controls = false;
+}
+
+static void apply_active_view_ui(SpaceView *sv, const char *override_note) {
+    if (!sv) return;
 
     if (!space_controller_has_data(&sv->controller)) {
         sv->has_hover = false;
@@ -1223,9 +1432,10 @@ void space_view_refresh(SpaceView *sv, GuiModel *m) {
         } else {
             set_badge_style(sv->badge_state, "NO DATA", "badge-muted");
             gtk_label_set_text(GTK_LABEL(sv->label_status),
-                               "Request-space data unavailable.");
+                               "No request-space diagnostic data available.");
         }
         gtk_widget_set_visible(sv->legend_box, FALSE);
+        gtk_widget_set_visible(sv->slice_controls_box, FALSE);
         gtk_widget_set_visible(sv->label_readout, FALSE);
         gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sv->drawing_area), SPACE_VIEW_CANVAS_H);
         update_adjustment(sv, gtk_widget_get_width(sv->drawing_area),
@@ -1249,55 +1459,77 @@ void space_view_refresh(SpaceView *sv, GuiModel *m) {
             gtk_label_set_text(GTK_LABEL(sv->label_status),
                                "1-resource candidate request spectrum (0 .. bound). Hover or click a cell to inspect.");
         }
-        update_comp_max_legend(sv);
-        gtk_widget_set_visible(sv->legend_box, TRUE);
-        gtk_widget_set_visible(sv->label_readout, TRUE);
-        update_readout_label(sv);
-    } else if (dim_count == 2) {
-        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sv->drawing_area), SPACE_VIEW_CANVAS_2D_H);
-        SpaceView2D view;
-        bool has_v = space_controller_get_2d_view(&sv->controller, &view);
-        bool unsafe_max = has_v && view.comp_max_in_slice && !view.comp_max_is_safe;
-        char msg[256];
-        if (historical) {
-            set_badge_style(sv->badge_state, "2D HEATMAP (HISTORICAL)", "badge-amber");
-            snprintf(msg, sizeof(msg),
-                     "Historical snapshot (2 resources, origin bottom-left).%s",
-                     unsafe_max ? " Note: component-wise max M! is UNSAFE." : "");
-        } else {
-            set_badge_style(sv->badge_state, "2D HEATMAP", "badge-emerald");
-            snprintf(msg, sizeof(msg),
-                     "2-resource candidate grid (X: R%d, Y: R%d, origin bottom-left).%s",
-                     has_v ? view.spec.axis_x : 0, has_v ? view.spec.axis_y : 1,
-                     unsafe_max ? " Component-wise max M! is UNSAFE (jointly exceeding Safe state)." : "");
-        }
-        gtk_label_set_text(GTK_LABEL(sv->label_status), msg);
+        sync_slice_controls(sv, NULL, NULL);
         update_comp_max_legend(sv);
         gtk_widget_set_visible(sv->legend_box, TRUE);
         gtk_widget_set_visible(sv->label_readout, TRUE);
         update_readout_label(sv);
     } else {
-        sv->pending_2d_origin_scroll = false;
-        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sv->drawing_area), SPACE_VIEW_CANVAS_H);
-        char msg[256];
-        if (historical) {
-            set_badge_style(sv->badge_state, "3D+ SLICE (HISTORICAL)", "badge-amber");
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sv->drawing_area), SPACE_VIEW_CANVAS_2D_H);
+        SpaceView2D view;
+        WhyNotReport rpt;
+        bool has_v = space_controller_get_2d_view(&sv->controller, &view);
+        bool has_r = space_controller_get_report(&sv->controller, &rpt);
+        bool unsafe_max = has_r && rpt.safe_count > 0 && !rpt.componentwise_max_is_safe;
+        char msg[320];
+
+        if (dim_count == 2) {
+            set_badge_style(sv->badge_state,
+                            historical ? "2D HEATMAP (HISTORICAL)" : "2D HEATMAP",
+                            historical ? "badge-amber" : "badge-emerald");
             snprintf(msg, sizeof(msg),
-                     "Historical snapshot (%d resources): 3+ resource slice view not implemented yet.", dim_count);
+                     "%s2-resource candidate grid (X: R%d, Y: R%d, origin bottom-left).%s",
+                     historical ? "Historical snapshot: " : "",
+                     has_v ? view.spec.axis_x : 0, has_v ? view.spec.axis_y : 1,
+                     unsafe_max ? " Component-wise max M! is UNSAFE." : "");
+            sync_slice_controls(sv, NULL, NULL);
         } else {
-            set_badge_style(sv->badge_state, "3D+ SLICE PREVIEW", "badge-teal");
+            set_badge_style(sv->badge_state,
+                            historical ? "3D+ SLICE (HISTORICAL)" : "3D+ SLICE",
+                            historical ? "badge-amber" : "badge-emerald");
+            sync_slice_controls(sv, has_v ? &view : NULL, has_r ? &rpt : NULL);
+            const char *pinned_txt = gtk_label_get_text(GTK_LABEL(sv->label_pinned_summary));
             snprintf(msg, sizeof(msg),
-                     "%d-resource slice view not implemented yet (M6.4.4 covers 2D heatmap).", dim_count);
+                     "%s%d-resource 2D slice (X: R%d, Y: R%d | %s).%s%s%s",
+                     historical ? "Historical snapshot: " : "",
+                     dim_count,
+                     has_v ? view.spec.axis_x : 0, has_v ? view.spec.axis_y : 1,
+                     pinned_txt ? pinned_txt : "",
+                     unsafe_max ? " Component-wise max M! is UNSAFE." : "",
+                     override_note ? " " : "",
+                     override_note ? override_note : "");
         }
         gtk_label_set_text(GTK_LABEL(sv->label_status), msg);
-        gtk_widget_set_visible(sv->legend_box, FALSE);
-        gtk_widget_set_visible(sv->label_readout, FALSE);
+        update_comp_max_legend(sv);
+        gtk_widget_set_visible(sv->legend_box, TRUE);
+        gtk_widget_set_visible(sv->label_readout, TRUE);
+        update_readout_label(sv);
     }
 
     int use_h = gtk_widget_get_height(sv->drawing_area);
-    if (use_h <= 0 && dim_count == 2) use_h = SPACE_VIEW_CANVAS_2D_H;
+    if (use_h <= 0 && dim_count >= 2) use_h = SPACE_VIEW_CANVAS_2D_H;
     update_adjustment(sv, gtk_widget_get_width(sv->drawing_area), use_h);
     gtk_widget_queue_draw(sv->drawing_area);
+}
+
+void space_view_refresh(SpaceView *sv, GuiModel *m) {
+    if (!sv) return;
+
+    if (!m || !m->is_loaded || !gui_model_has_why_not(m)) {
+        space_controller_clear(&sv->controller);
+        apply_active_view_ui(sv, NULL);
+        return;
+    }
+
+    if (!space_controller_sync_model_state(&sv->controller, m)) {
+        sv->has_hover = false;
+        sv->has_selected = false;
+        space_controller_refresh(&sv->controller, m);
+        gtk_adjustment_set_value(sv->hadj, 0.0);
+        sv->pending_2d_origin_scroll = true;
+    }
+
+    apply_active_view_ui(sv, NULL);
 }
 
 bool space_view_hover_cell(SpaceView *sv, int x) {
@@ -1344,7 +1576,7 @@ void space_view_scroll_to(SpaceView *sv, double value) {
 
 bool space_view_hover_cell_2d(SpaceView *sv, int x, int y) {
     if (!sv || !space_controller_has_data(&sv->controller) ||
-        space_controller_get_dimension_count(&sv->controller) != 2) {
+        space_controller_get_dimension_count(&sv->controller) < 2) {
         return false;
     }
     SpaceView2D view;
@@ -1362,7 +1594,7 @@ bool space_view_hover_cell_2d(SpaceView *sv, int x, int y) {
 
 bool space_view_select_cell_2d(SpaceView *sv, int x, int y) {
     if (!sv || !space_controller_has_data(&sv->controller) ||
-        space_controller_get_dimension_count(&sv->controller) != 2) {
+        space_controller_get_dimension_count(&sv->controller) < 2) {
         return false;
     }
     SpaceView2D view;
@@ -1393,6 +1625,75 @@ void space_view_scroll_to_2d(SpaceView *sv, double hx, double vy) {
         if (vhi < vlo) vhi = vlo;
         gtk_adjustment_set_value(sv->vadj, clamp_double(vy, vlo, vhi));
     }
+}
+
+bool space_view_set_axes(SpaceView *sv, int axis_x, int axis_y) {
+    if (!sv || !space_controller_has_data(&sv->controller)) return false;
+    if (!space_controller_set_axes(&sv->controller, axis_x, axis_y)) {
+        return false;
+    }
+    sv->has_hover = false;
+    sv->has_selected = false;
+    sv->pending_2d_origin_scroll = true;
+    apply_active_view_ui(sv, NULL);
+    return true;
+}
+
+bool space_view_set_pin(SpaceView *sv, int resource, int value) {
+    if (!sv || !space_controller_has_data(&sv->controller)) return false;
+    if (!space_controller_set_pin(&sv->controller, resource, value)) {
+        return false;
+    }
+    sv->has_hover = false;
+    sv->has_selected = false;
+    sv->pending_2d_origin_scroll = true;
+    apply_active_view_ui(sv, NULL);
+    return true;
+}
+
+static bool jump_to_vector_slice(SpaceView *sv, const int vec[BANKER_MAX_RES]) {
+    if (!sv || !space_controller_has_data(&sv->controller)) return false;
+    int dim_count = space_controller_get_dimension_count(&sv->controller);
+    SpaceSliceSpec spec;
+    if (!space_controller_get_slice(&sv->controller, &spec) || dim_count < 3) return false;
+    for (int j = 0; j < dim_count; j++) {
+        if (j != spec.axis_x && j != spec.axis_y) {
+            spec.pinned[j] = vec[j];
+        }
+    }
+    if (!space_controller_set_slice(&sv->controller, &spec)) return false;
+    sv->has_hover = false;
+    sv->has_selected = false;
+    sv->pending_2d_origin_scroll = true;
+    apply_active_view_ui(sv, NULL);
+    return true;
+}
+
+bool space_view_jump_to_rejected(SpaceView *sv) {
+    if (!sv) return false;
+    int pid = -1, m = 0;
+    int vec[BANKER_MAX_RES] = {0};
+    if (!space_controller_get_rejected_request(&sv->controller, &pid, vec, &m)) return false;
+    return jump_to_vector_slice(sv, vec);
+}
+
+bool space_view_jump_to_nearest(SpaceView *sv) {
+    if (!sv) return false;
+    WhyNotReport rpt;
+    if (!space_controller_get_report(&sv->controller, &rpt) || !rpt.has_nearest_safe_request) return false;
+    return jump_to_vector_slice(sv, rpt.nearest_safe_request);
+}
+
+bool space_view_jump_to_comp_max(SpaceView *sv) {
+    if (!sv) return false;
+    WhyNotReport rpt;
+    if (!space_controller_get_report(&sv->controller, &rpt) || !rpt.has_safe_request) return false;
+    return jump_to_vector_slice(sv, rpt.componentwise_max);
+}
+
+const char *space_view_get_pinned_summary(const SpaceView *sv) {
+    if (!sv || !sv->label_pinned_summary) return "";
+    return gtk_label_get_text(GTK_LABEL(sv->label_pinned_summary));
 }
 
 const char *space_view_get_readout_text(const SpaceView *sv) {

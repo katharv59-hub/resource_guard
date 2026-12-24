@@ -32,6 +32,33 @@ static void on_activate(GApplication *app, gpointer user_data) {
                 gui_window_switch_to_page(win, "whynot");
             }
         }
+    } else if (g_object_get_data(G_OBJECT(app), "demo-2d")) {
+        GuiModel *model = gui_window_get_model(win);
+        if (model) {
+            gui_model_init_draft_from_current(model);
+            gui_model_set_draft_dimensions(model, 3, 2);
+            gui_model_set_draft_total(model, 0, 3);
+            gui_model_set_draft_total(model, 1, 3);
+            gui_model_set_draft_alloc(model, 0, 0, 0); gui_model_set_draft_max(model, 0, 0, 2);
+            gui_model_set_draft_alloc(model, 0, 1, 0); gui_model_set_draft_max(model, 0, 1, 2);
+            gui_model_set_draft_alloc(model, 1, 0, 2); gui_model_set_draft_max(model, 1, 0, 2);
+            gui_model_set_draft_alloc(model, 1, 1, 0); gui_model_set_draft_max(model, 1, 1, 1);
+            gui_model_set_draft_alloc(model, 2, 0, 0); gui_model_set_draft_max(model, 2, 0, 1);
+            gui_model_set_draft_alloc(model, 2, 1, 2); gui_model_set_draft_max(model, 2, 1, 2);
+            gui_model_auto_calculate_draft_available(model);
+            if (gui_model_commit_draft(model)) {
+                int req[BANKER_MAX_RES] = {1, 1};
+                gui_model_submit_request(model, 0, req, NULL);
+                gui_window_switch_to_page(win, "whynot");
+            }
+        }
+    } else if (g_object_get_data(G_OBJECT(app), "demo-slice")) {
+        GuiModel *model = gui_window_get_model(win);
+        if (model) {
+            int req[BANKER_MAX_RES] = {3, 3, 0};
+            gui_model_submit_request(model, 4, req, NULL);
+            gui_window_switch_to_page(win, "whynot");
+        }
     }
     gtk_window_present(GTK_WINDOW(win));
 }
