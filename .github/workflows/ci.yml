@@ -95,8 +95,12 @@ jobs:
 
       - name: Run GTK4 Application Smoke Test
         run: |
-          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -s "-screen 0 1280x800x24" \
-            ./resourceguard_gui --smoke-test
+          set -o pipefail
+          if ! GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -s "-screen 0 1280x800x24" \
+            ./resourceguard_gui --smoke-test 2>&1 | tee smoke_test.log; then
+            echo "::error::$(tail -n 20 smoke_test.log | tr '\n' ' ')"
+            exit 1
+          fi
 
       - name: Capture Live X11 Window Screenshot
         run: |

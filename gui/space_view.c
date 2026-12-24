@@ -828,7 +828,7 @@ static void draw_2d_heatmap(SpaceView *sv, cairo_t *cr, int width, int height) {
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 10.5);
     cairo_set_source_rgba(cr, 0.220, 0.741, 0.973, 0.95);
-    char ylabel[32], xlabel[32];
+    char ylabel[32], xlabel[80];
     snprintf(ylabel, sizeof(ylabel), "Y: R%d", view.spec.axis_y);
     snprintf(xlabel, sizeof(xlabel), "X: Resource R%d (origin 0,0 at bottom-left)", view.spec.axis_x);
     cairo_move_to(cr, 8.0, 16.0);
