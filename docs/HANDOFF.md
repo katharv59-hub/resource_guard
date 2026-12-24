@@ -1,8 +1,8 @@
-# ResourceGuard M6 Phase 4 — Handoff (`M6.4.1`–`M6.4.5`)
+# ResourceGuard M6 Phase 4 — Handoff (`M6.4.1`–`M6.4.7` Complete)
 
 - **Branch**: `feature/m6-phase4-visualization`
 - **Base Commit**: `7b9314aa81153920e767b3845f109ed57ab7d70e` (`feature/why-not-intelligence`)
-- **Host Environment**: Windows (MinGW GCC 6.3.0; no WSL, no `pkg-config`/GTK4, no `xvfb-run`, no `pthread.h`)
+- **Host Environment**: Windows (MinGW GCC 6.3.0; no WSL, no `pkg-config`/GTK4, no `xvfb-run`, no `pthread.h`); CI verified on `ubuntu-26.04` (GCC 15.2.0, GTK 4.22.4, Xvfb).
 
 ---
 
@@ -43,6 +43,14 @@
    - The GTK 4.14 segfault in `gtk_stack_remove()` matches upstream **GNOME/gtk issue `#5917`** (*"`GtkStackSidebar`: segfault when removing a `GtkStack` page"*): in GTK 4.14, `stack_remove()` unrefs/frees the removed `GtkStackPage` before emitting `items-changed`, while `GtkStackSidebar::add_child()` inserted `page` into `self->rows` (`g_hash_table_new(NULL, NULL)`) without holding a reference — so `clear_sidebar()` dereferences the freed `GtkStackPage` in `g_signal_handlers_disconnect_by_func()`.
    - Fixed upstream in GTK 4.16 via commit `a484e8fc` (`stack-sidebar: Hold reference to page`), which aligns with `gtk_stack_remove` crashing on GTK 4.14 (Ubuntu 24.04) and passing on GTK 4.16+ (Ubuntu 26.04).
    - Engine files (`engine/banker.c`, `engine/banker.h`) remain untouched.
+9. **Rendering & Layout Fixes (`4e8acb0`, `5940b23`, `5212d23`)**:
+   - Added `cairo_new_sub_path(cr)` before all four marker `cairo_arc()` calls in `gui/space_view.c` (1D and 2D) so circular marker arcs do not connect back to prior `cairo_show_text` glyph paths (`R`–`M!` stray-line fix).
+   - Replaced wide single-row horizontal boxes/labels in `gui/space_view.c` and `gui/whynot_view.c` with `GtkFlowBox` / wrapped labels (`width_chars`), disabled `gtk_stack_set_hhomogeneous(..., FALSE)` in `gui/window.c`, and wrapped `System Resources` matrix grids in horizontal `GtkScrolledWindow`s (`gui/pages.c`).
+   - Added `CHECK 14.3` in `gui/smoke.c` verifying that the `Why-not` page and window minimum widths fit the default `<= 1280px` window with `BANKER_MAX_RES` (`8` resources) and all 3 out-of-slice banners simultaneously visible (`page_min=492 <= def`, `win_min <= def`, `win_w <= 1280`).
+10. **M6.4.7 Performance & Memory Benchmarks (`tests/bench_whynot.c`, `gui/smoke.c --benchmark`, `.github/workflows/ci.yml`)**:
+    - Measured collection time, heap memory (`SpaceController + SpaceModel + bitset`), peak RSS, and GTK4+Cairo draw time across minimal `WHY_OK`, `1,000`, `10,000`, and `100,000` candidates (3 warmup + 10 measured runs per case).
+    - Note: `banker_request()` returns `REQ_GRANTED` for an all-zero vector (`bound=[0], req=[0]`), so `banker_why_not()` returns `WHY_ERR_NOT_UNSAFE` at 1 candidate; benchmarks therefore record both `Empty/1-cand NO_DATA` draw and the minimum valid `WHY_OK` search (`2` candidates: `bound=[1], req=[1]`).
+    - Both collection (`<= 3.15 ms` on Linux CI, `<= 6.18 ms` on Windows) and Cairo draw (`0.158 ms` 1D, `1.016 ms` 2D at `100,000` candidates) show $O(1)$ viewport draw scaling and tiny heap usage (`13,772 B` total at 100k); no optimization needed or performed.
 
 ---
 
@@ -51,30 +59,44 @@
 - `docs/M6-Phase4-Implementation-Plan.md` — Simplified plan with single GTK main-thread rule and no draw-acknowledgement section.
 - `gui/space_model.[ch]` + `tests/test_space_model.c` (7 suites).
 - `gui/space_controller.[ch]` + `tests/test_space_controller.c` (6 suites, including context replacement on second rejection & re-evaluation, ordinary staleness, and rejected-value pinning on `set_axes`).
-- `gui/space_view.[ch]`, `gui/whynot_view.[ch]`, `gui/app.c`, `gui/main.c`, `gui/smoke.c` (`CHECK 12` 1D spectrum, `CHECK 13` 2D heatmap including wide/tall/near-100k virtualized grids, `CHECK 14` 3D/4D slice controls + out-of-slice jump buttons + zero engine rerun, `CHECK 15` page removal; `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice` flags).
-- `Makefile` & `.github/workflows/ci.yml` — `test_space_model`, `test_space_controller`, `test_space_controller_asan`, GUI build sources, and CI capture/validation/upload for `gtk4-1d-spectrum-screenshot`, `gtk4-2d-heatmap-screenshot`, and `gtk4-slice-screenshot`.
+- `gui/space_view.[ch]`, `gui/whynot_view.[ch]`, `gui/window.c`, `gui/pages.c`, `gui/app.c`, `gui/main.c`, `gui/smoke.c` (`CHECK 12` 1D spectrum, `CHECK 13` 2D heatmap including wide/tall/near-100k virtualized grids, `CHECK 14` 3D/4D/max-res slice controls + out-of-slice jumps + responsive width check + zero engine rerun, `CHECK 15` page removal; `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--benchmark` flags).
+- `tests/bench_whynot.c`, `Makefile`, `README.md`, and `.github/workflows/ci.yml` — `test_space_model`, `test_space_controller`, `test_space_controller_asan`, `bench_whynot`, `--benchmark`, and CI capture/validation/upload for `gtk4-app-screenshot`, `gtk4-1d-spectrum-screenshot`, `gtk4-2d-heatmap-screenshot`, and `gtk4-slice-screenshot`.
 
 ---
 
 ## 3. Test Results
 
-### Executed & Passed on Local Host (MinGW GCC 6.3.0, `-std=c11 -g -O2 -Wall -Wextra -Wpedantic -Wshadow`)
+### Executed & Passed on Local Host (MinGW GCC 6.3.0, `-std=c11 -O2 -Wall -Wextra -Wpedantic -Wshadow`)
 
 1. **`test_banker`**: `24092 checks, 0 failures` (exit `0`).
 2. **`test_space_model`**: `ALL 7 SpaceModel TEST SUITES PASSED!` (exit `0`).
 3. **`test_space_controller`**: `ALL 6 SpaceController TEST SUITES PASSED!` (exit `0`).
-4. Note on **`test_model`**: `TEST 1/15` through `TEST 12/15` pass locally on Windows; `TEST 13/15` (`mkdtemp("/tmp/...")`) is Linux/POSIX-only and verified in CI.
-5. **GTK GUI strict C11 syntax/shadow check** (`gcc -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror -c` against GTK stub header on `space_view.c`, `main.c`, `app.c`, `smoke.c`): passed cleanly.
+4. Note on **`test_model`**: `TEST 1/15` through `TEST 12/15` pass locally on Windows; `TEST 13/15` (`mkdtemp("/tmp/...")`) is Linux/POSIX-only and passes in CI.
+5. **`bench_whynot.exe` (Windows host: Windows 11, 13th Gen Intel Core i7-13620H, 15.64 GB RAM, MinGW GCC 6.3.0)**:
+   - `1D min WHY_OK (2)`: avg `0.001 ms`, `1,261 B` (`bits=1 B`)
+   - `1D 1,000`: avg `0.052 ms`, `1,385 B` (`bits=125 B`)
+   - `2D 1,000 (10x100)`: avg `0.052 ms`, `1,385 B` (`bits=125 B`)
+   - `1D 10,000`: avg `0.650 ms`, `2,510 B` (`bits=1,250 B`)
+   - `2D 10,000 (100x100)`: avg `0.695 ms`, `2,510 B` (`bits=1,250 B`)
+   - `1D 100,000`: avg `5.922 ms`, `13,760 B` (`bits=12,500 B`)
+   - `2D 100,000 (100x1000)`: avg `6.183 ms`, `13,760 B` (`bits=12,500 B`)
 
-### Could Not Run on This Windows Host (Verified in GitHub Actions `ubuntu-26.04` CI)
+### Verified in GitHub Actions `ubuntu-26.04` CI (Run `51648865811`, GCC 15.2.0, GTK 4.22.4, Intel Xeon 6975P-C)
 
-- `make test_space_controller_asan`, `make ubsan`, `make sanitize`, `make test_threads*`, `make tsan` (MinGW GCC 6.3.0 ICE on `-fsanitize=undefined` and no `<pthread.h>`).
-- `make test_model` (POSIX `/tmp` lookup regression test in `TEST 13/15`).
-- `make gui`, `make test_gui`, and `--demo-1d-spectrum` / `--demo-2d` / `--demo-slice` screenshot capture (no GTK4 / `pkg-config` / `xvfb-run` on Windows host).
+- All 27 active CI steps passed: `test_banker` (+ UBSan, ASan+UBSan), `test_threading` (+ UBSan, TSan, ASan), `test_model`, `test_space_model`, `test_space_controller` (+ ASan+UBSan), GTK4 app build, all 15 `--smoke-test` assertions under Xvfb, M6.4.7 benchmarks, and non-blank screenshot validation/uploads (`gtk4-app-screenshot`, `gtk4-1d-spectrum-screenshot`, `gtk4-2d-heatmap-screenshot`, `gtk4-slice-screenshot`).
+- **CI M6.4.7 Collection, Memory (`Peak RSS = 5,732 KB`) & GTK4+Cairo Draw Results**:
+  - `Empty/1-cand NO_DATA` (0 cands): GTK collect `0.001 ms`, draw `0.000 ms`, `64 B`
+  - `1D min WHY_OK` (2 cands): pure C collect `0.002 ms` (GTK `0.005 ms`), draw `0.000 ms`, `1,273 B`
+  - `1D 1,000`: pure C collect `0.030 ms` (GTK `0.035 ms`), draw `0.152 ms`, `1,397 B`
+  - `2D 1,000 (10x100)`: pure C collect `0.032 ms` (GTK `0.036 ms`), draw `0.358 ms`, `1,397 B`
+  - `1D 10,000`: pure C collect `0.302 ms` (GTK `0.309 ms`), draw `0.156 ms`, `2,522 B`
+  - `2D 10,000 (100x100)`: pure C collect `0.307 ms` (GTK `0.323 ms`), draw `1.008 ms`, `2,522 B`
+  - `1D 100,000`: pure C collect `2.936 ms` (GTK `3.148 ms`), draw `0.158 ms`, `13,772 B`
+  - `2D 100,000 (100x1000)`: pure C collect `3.120 ms` (GTK `3.148 ms`), draw `1.016 ms`, `13,772 B`
 
 ---
 
 ## 4. What Is Next
 
-1. Review Item 4 finding with user before deciding whether any GTK 4.14 compatibility workaround (e.g., clearing `GtkStackSidebar` stack binding before bulk removals or keeping GTK >= 4.16 requirement) is desired.
-2. **M6.4.6 — M6.4.7**: Final GTK/Cairo polish, sanitizer targets, and `bench_whynot` across `WL-01`..`WL-12`.
+1. Review M6 Phase 4 PR / branch `feature/m6-phase4-visualization` for merge approval (do not merge without explicit user authorization).
+2. Milestone 7 (separate future scope): Concurrency Lab & Event History GUI pages.

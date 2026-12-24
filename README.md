@@ -30,9 +30,9 @@ It is built as two separate layers:
 | Scenario file loader | **Done** |
 | Unit + property tests (`make test`, `make test_model`) | **Done**: `test_banker` and `test_model` pass in CI |
 | Terminal front end (`banker_cli`) | **Done**: includes `why` command |
-| GTK4 GUI (`gui/`, requires GTK 4.16+) | **Done (Core Pages)** / **M6 Phase 4 in progress**: Dashboard, System Resources, Safety Analysis, Request Simulator, Why-not Intelligence, and Xvfb smoke test (`make gui`, `make test_gui`) |
+| GTK4 GUI (`gui/`, requires GTK 4.16+) | **Done (`M6 Phase 4` complete)**: Dashboard, System Resources, Safety Analysis, Request Simulator, Why-not Intelligence with candidate request-space visualization (`M6.4.1`–`M6.4.7`), and Xvfb smoke test (`make gui`, `make test_gui`) |
 | `pthread` concurrency simulation (`engine/threading.c`) | **Engine & tests done (`make test_threads`)**: safe mutex vs split TOCTOU mode; Concurrency Lab GUI page is a Milestone 7 placeholder |
-| Event History & M6.4 candidate-space map | **In progress / Planned**: Event History GUI page is a Milestone 7 placeholder; M6 Phase 4 request-space map is under active implementation |
+| Event History GUI page | **Planned (Milestone 7)**: placeholder page in `gui/pages.c` |
 
 Everything the GUI will show must come from the engine. Nothing in this repository is hard-coded for display.
 
@@ -314,12 +314,15 @@ test of an error (see `tests/scenarios/`).
   - **System Resources editor:** editable `Total`, `Available`, `Max`, `Allocation`; live `Need`; validation messages
   - **Safety Analysis:** interactive step-by-step replay (`Work`, `Finish`, process selection, or stuck step)
   - **Request Simulator:** choose process, enter vector, see outcome and trace, commit or roll back
-  - **Why-not Intelligence:** snapshot-pinned diagnostic summary, nearest safe alternative, component-wise max, re-evaluation
+  - **Why-not Intelligence & Candidate Request-Space Map (`M6.4.1`–`M6.4.7`):** snapshot-pinned diagnostic summary, nearest safe alternative, component-wise max, re-evaluation, plus interactive Cairo visualization (`gui/space_model.c`, `gui/space_controller.c`, `gui/space_view.c`):
+    - **1D Spectrum (`m = 1`):** one cell per candidate with non-color `[OK]`/`[NO]` + diagonal hatching encodings, `R` (rejected), `N` (nearest safe), and `M`/`M!` (component-wise max safe/unsafe) markers, hover/click inspection, and virtualized scrolling up to 100,000 cells
+    - **2D Heatmap (`m = 2`):** bottom-left `(0, 0)` origin grid (`X` left-to-right, `Y` bottom-to-top) with axis labels, marker tags, unsafe-max indicator, and 2D virtualized scrolling up to 100,000 cells
+    - **3+ Resource Slices (`m >= 3`):** X/Y axis dropdowns and bounded pinned-resource spin controls over the collected snapshot with zero engine reruns, live pinned-coordinate summary, and out-of-slice jump buttons
+    - **Explicit states:** `NO DATA`, `OVERSIZED (>100k)`, and `HISTORICAL` snapshot labeling when system state changes after capture
 - **Concurrency engine (`engine/threading.c`):** POSIX threads safe vs TOCTOU race simulation (`make test_threads`)
 
-### Planned / In Progress
+### Planned
 
-- **Candidate request-space map (M6 Phase 4):** 1D spectrum, 2D heatmap, and 3D+ slice view over `banker_why_not()` visitor results
 - **Concurrency Lab & Event History GUI pages:** placeholder pages in `gui/pages.c` scheduled for Milestone 7
 - **Scenario export:** save/export system state and history as JSON or CSV
 
@@ -337,9 +340,12 @@ resourceguard/
 ├── tests/
 │   ├── test_banker.c            # vectors T1-T15, brute-force cross-check, rollback properties
 │   ├── test_model.c             # pure-C11 GuiModel unit tests
+│   ├── test_space_model.c       # pure-C11 M6.4.1 SpaceModel unit tests
+│   ├── test_space_controller.c  # pure-C11 M6.4.2 SpaceController state/slice tests
+│   ├── bench_whynot.c           # M6.4.7 collection and memory benchmark
 │   ├── test_threading.c         # POSIX thread safe vs TOCTOU tests
 │   └── scenarios/               # demo.txt and deliberate invalid/unsafe states
-├── gui/                         # GTK4 (4.16+) front end, GuiModel controller, Xvfb smoke test
+├── gui/                         # GTK4 (4.16+) front end, GuiModel/SpaceController/SpaceView, Xvfb smoke test
 ├── legacy/                      # original terminal program for reference
 ├── docs/                        # implementation plan, handoff notes, report
 ├── .github/workflows/ci.yml
@@ -386,11 +392,16 @@ sudo pacman -S base-devel gtk4                               # Arch
 ```
 
 ```bash
-make test_model     # pure-C11 GuiModel tests (no GTK required)
-make test_threads   # POSIX thread concurrency simulation tests (Linux)
-make gui            # builds resourceguard_gui (requires GTK 4.16+)
-make test_gui       # runs --smoke-test under Xvfb
+make test_model             # pure-C11 GuiModel tests (no GTK required)
+make test_space_model       # pure-C11 SpaceModel tests (M6.4.1, no GTK required)
+make test_space_controller  # pure-C11 SpaceController tests (M6.4.2, no GTK required)
+make bench_whynot           # M6.4.7 collection and memory benchmark
+make test_threads           # POSIX thread concurrency simulation tests (Linux)
+make gui                    # builds resourceguard_gui (requires GTK 4.16+)
+make test_gui               # runs --smoke-test under Xvfb
 ```
+
+Demo & benchmark flags for `resourceguard_gui`: `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--benchmark` (under Xvfb or desktop display).
 
 The Makefile is in the repository root. Its recipe lines use real TAB characters; if you copy a Makefile from
 somewhere and `make` says "missing separator", that is why.
@@ -477,8 +488,8 @@ because the nearest alternative minimises changes, while the component-wise maxi
 
 ## Testing strategy
 
-**Status:** the engine, request-space analysis, `GuiModel`, core GTK 4.16+ GUI pages, `engine/threading.c`,
-scenario files, and test suites (`test_banker`, `test_model`, `test_threading`, and the Xvfb `--smoke-test`) are
+**Status:** the engine, request-space analysis, `GuiModel`, `SpaceModel`/`SpaceController`, GTK 4.16+ GUI pages including M6.4 candidate request-space visualization (`SpaceView`), `engine/threading.c`,
+scenario files, and test suites (`test_banker`, `test_model`, `test_space_model`, `test_space_controller`, `test_threading`, `bench_whynot`, and the Xvfb `--smoke-test`) are
 implemented. GitHub Actions CI runs on `ubuntu-26.04` (see `.github/workflows/ci.yml`).
 
 1. **Assert validity, not just equality.** Write a tiny independent checker `sequence_is_valid(state, seq)` that replays
@@ -578,7 +589,7 @@ Pick two or three. Each is something a plain Banker's demo does not have, and ea
 **Phase 4: Visualisation & Diagnostics**
 - [x] Step-by-step replay from `Trace`
 - [x] "Why unsafe" diagnostic panel (`gui/whynot_view.c`)
-- [ ] Candidate request-space visualization (`M6.4.1`–`M6.4.7`)
+- [x] Candidate request-space visualization (`M6.4.1`–`M6.4.7`)
 - [ ] Request / Event history page (Milestone 7 placeholder)
 
 **Phase 5: Advanced (choose one or two)**
