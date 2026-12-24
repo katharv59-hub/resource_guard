@@ -1836,8 +1836,8 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     }
     printf("  -> OK: Cross-page synchronization and trace updates verified.\n");
 
-    /* CHECK 12/13: 1D Request-Space Spectrum Visualization (M6.4.3) */
-    printf("[CHECK 12/13] Testing 1D spectrum visualization, hover/click, virtualized scroll, historical & oversized states...\n");
+    /* CHECK 12/14: 1D Request-Space Spectrum Visualization (M6.4.3) */
+    printf("[CHECK 12/14] Testing 1D spectrum visualization, hover/click, virtualized scroll, historical & oversized states...\n");
 
     /* 12.1 Empty / No-data state */
     gui_model_load_demo(model);
@@ -2048,8 +2048,257 @@ int gui_smoke_test_main(int argc, char *argv[]) {
 
     printf("  -> OK: 1D spectrum, hover/click readout, 100k virtualized scroll, historical, reeval, and oversized states verified.\n");
 
-    /* CHECK 13/13: Page Removal, Dynamic Recreation & Observer Disposal */
-    printf("[CHECK 13/13] Testing dynamic page removal, recreation, and observer lifecycle...\n");
+    /* CHECK 13/14: 2D Request-Space Heatmap Visualization (M6.4.4) */
+    printf("[CHECK 13/14] Testing 2D heatmap, origin, unsafe max, wide/tall/near-100k scroll & full-vector readout...\n");
+
+    /* 13.1 Standard 2D unsafe-max scenario: Total=[3,3], P0 Max=[2,2], P1 Alloc=[2,0] Max=[2,1], P2 Alloc=[0,2] Max=[1,2] */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 3, 2);
+    gui_model_set_draft_total(model, 0, 3);
+    gui_model_set_draft_total(model, 1, 3);
+    gui_model_set_draft_alloc(model, 0, 0, 0); gui_model_set_draft_max(model, 0, 0, 2);
+    gui_model_set_draft_alloc(model, 0, 1, 0); gui_model_set_draft_max(model, 0, 1, 2);
+    gui_model_set_draft_alloc(model, 1, 0, 2); gui_model_set_draft_max(model, 1, 0, 2);
+    gui_model_set_draft_alloc(model, 1, 1, 0); gui_model_set_draft_max(model, 1, 1, 1);
+    gui_model_set_draft_alloc(model, 2, 0, 0); gui_model_set_draft_max(model, 2, 0, 1);
+    gui_model_set_draft_alloc(model, 2, 1, 2); gui_model_set_draft_max(model, 2, 1, 2);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit 2D unsafe-max scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_2d_smoke[BANKER_MAX_RES] = {1, 1};
+    if (gui_model_submit_request(model, 0, req_2d_smoke, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for 2D request [1, 1].\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    uint64_t draws_before_2d = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_before_2d);
+    if (strcmp(space_view_get_badge_text(ww->space_view), "2D HEATMAP") != 0 ||
+        space_controller_get_dimension_count(&ww->space_view->controller) != 2 ||
+        !strstr(space_view_get_status_text(ww->space_view), "UNSAFE") ||
+        !strstr(gtk_label_get_text(GTK_LABEL(ww->space_view->chip_comp_max)), "UNSAFE")) {
+        fprintf(stderr, "FAIL: 2D heatmap badge/status/unsafe-max indicator mismatch (badge='%s', status='%s').\n",
+                space_view_get_badge_text(ww->space_view), space_view_get_status_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    if (ww->space_view->last_visible_first != 0 || ww->space_view->last_visible_last != 1 ||
+        ww->space_view->last_visible_first_y != 0 || ww->space_view->last_visible_last_y != 1) {
+        fprintf(stderr, "FAIL: Unexpected 2x2 visible range X[%d..%d] Y[%d..%d].\n",
+                ww->space_view->last_visible_first, ww->space_view->last_visible_last,
+                ww->space_view->last_visible_first_y, ww->space_view->last_visible_last_y);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    if (!space_view_hover_cell_2d(ww->space_view, 1, 0) ||
+        !strstr(space_view_get_readout_text(ww->space_view), "req=[1, 0] SAFE") ||
+        !space_view_select_cell_2d(ww->space_view, 1, 1) ||
+        !strstr(space_view_get_readout_text(ww->space_view), "req=[1, 1] UNSAFE") ||
+        !strstr(space_view_get_readout_text(ww->space_view), "Rejected") ||
+        !strstr(space_view_get_readout_text(ww->space_view), "Comp. Max (Unsafe)")) {
+        fprintf(stderr, "FAIL: 2D hover/click readout mismatch (got '%s').\n",
+                space_view_get_readout_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 13.2 Very wide 2D grid (2001 x 3 = 6,003 <= 100,000) */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, 2);
+    gui_model_set_draft_total(model, 0, 2001);
+    gui_model_set_draft_total(model, 1, 3);
+    gui_model_set_draft_alloc(model, 0, 0, 0); gui_model_set_draft_max(model, 0, 0, 2001);
+    gui_model_set_draft_alloc(model, 0, 1, 0); gui_model_set_draft_max(model, 0, 1, 3);
+    gui_model_set_draft_alloc(model, 1, 0, 1); gui_model_set_draft_max(model, 1, 0, 2001);
+    gui_model_set_draft_alloc(model, 1, 1, 1); gui_model_set_draft_max(model, 1, 1, 3);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit very wide 2D scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_2d_wide[BANKER_MAX_RES] = {2000, 2};
+    if (gui_model_submit_request(model, 0, req_2d_wide, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for wide 2D scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    uint64_t draws_wide = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_wide);
+    SpaceView2D v_wide;
+    if (!space_controller_get_2d_view(&ww->space_view->controller, &v_wide) ||
+        v_wide.width != 2001 || v_wide.height != 3 ||
+        !gtk_widget_get_visible(ww->space_view->scrollbar) ||
+        gtk_widget_get_visible(ww->space_view->vscrollbar) ||
+        ww->space_view->last_draw_width >= 4000 ||
+        ww->space_view->last_visible_first != 0 ||
+        ww->space_view->last_visible_last >= 200) {
+        fprintf(stderr, "FAIL: Very wide 2D grid check failed (w=%d h=%d visX=[%d..%d]).\n",
+                v_wide.width, v_wide.height,
+                ww->space_view->last_visible_first, ww->space_view->last_visible_last);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    uint64_t draws_wide_scroll = ww->space_view->draw_count;
+    space_view_scroll_to_2d(ww->space_view, 18000.0, 0.0);
+    wait_for_space_view_draw(ww->space_view, draws_wide_scroll);
+    if (ww->space_view->last_visible_first <= 500 ||
+        (ww->space_view->last_visible_last - ww->space_view->last_visible_first + 1) >= 200) {
+        fprintf(stderr, "FAIL: Wide 2D horizontal scroll range unexpected (%d..%d).\n",
+                ww->space_view->last_visible_first, ww->space_view->last_visible_last);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 13.3 Very tall 2D grid (3 x 2001 = 6,003 <= 100,000) */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, 2);
+    gui_model_set_draft_total(model, 0, 3);
+    gui_model_set_draft_total(model, 1, 2001);
+    gui_model_set_draft_alloc(model, 0, 0, 0); gui_model_set_draft_max(model, 0, 0, 3);
+    gui_model_set_draft_alloc(model, 0, 1, 0); gui_model_set_draft_max(model, 0, 1, 2001);
+    gui_model_set_draft_alloc(model, 1, 0, 1); gui_model_set_draft_max(model, 1, 0, 3);
+    gui_model_set_draft_alloc(model, 1, 1, 1); gui_model_set_draft_max(model, 1, 1, 2001);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit very tall 2D scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_2d_tall[BANKER_MAX_RES] = {2, 2000};
+    if (gui_model_submit_request(model, 0, req_2d_tall, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for tall 2D scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    uint64_t draws_tall = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_tall);
+    SpaceView2D v_tall;
+    if (!space_controller_get_2d_view(&ww->space_view->controller, &v_tall) ||
+        v_tall.width != 3 || v_tall.height != 2001 ||
+        gtk_widget_get_visible(ww->space_view->scrollbar) ||
+        !gtk_widget_get_visible(ww->space_view->vscrollbar) ||
+        ww->space_view->last_draw_height >= 1000 ||
+        ww->space_view->last_visible_first_y != 0 ||
+        ww->space_view->last_visible_last_y >= 100) {
+        fprintf(stderr, "FAIL: Very tall 2D grid check failed (w=%d h=%d visY=[%d..%d]).\n",
+                v_tall.width, v_tall.height,
+                ww->space_view->last_visible_first_y, ww->space_view->last_visible_last_y);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    uint64_t draws_tall_scroll = ww->space_view->draw_count;
+    space_view_scroll_to_2d(ww->space_view, 0.0, 0.0);
+    wait_for_space_view_draw(ww->space_view, draws_tall_scroll);
+    if (ww->space_view->last_visible_last_y <= 1500 ||
+        (ww->space_view->last_visible_last_y - ww->space_view->last_visible_first_y + 1) >= 100) {
+        fprintf(stderr, "FAIL: Tall 2D vertical scroll to top unexpected (visY=[%d..%d]).\n",
+                ww->space_view->last_visible_first_y, ww->space_view->last_visible_last_y);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 13.4 Near-100,000-cell 2D grid (316 x 316 = 99,856 <= 100,000) */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "simulator");
+    process_pending_events();
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, 2);
+    gui_model_set_draft_total(model, 0, 316);
+    gui_model_set_draft_total(model, 1, 316);
+    gui_model_set_draft_alloc(model, 0, 0, 0); gui_model_set_draft_max(model, 0, 0, 316);
+    gui_model_set_draft_alloc(model, 0, 1, 0); gui_model_set_draft_max(model, 0, 1, 316);
+    gui_model_set_draft_alloc(model, 1, 0, 1); gui_model_set_draft_max(model, 1, 0, 316);
+    gui_model_set_draft_alloc(model, 1, 1, 1); gui_model_set_draft_max(model, 1, 1, 316);
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit near-100k 2D scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    int req_2d_100k[BANKER_MAX_RES] = {315, 315};
+    if (gui_model_submit_request(model, 0, req_2d_100k, NULL) != REQ_DENIED_UNSAFE) {
+        fprintf(stderr, "FAIL: Expected REQ_DENIED_UNSAFE for 316x316 2D scenario.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "whynot");
+    uint64_t draws_2d_100k = ww->space_view->draw_count;
+    wait_for_space_view_draw(ww->space_view, draws_2d_100k);
+    SpaceView2D v_100k;
+    int drawn_2d_init = (ww->space_view->last_visible_last - ww->space_view->last_visible_first + 1) *
+                        (ww->space_view->last_visible_last_y - ww->space_view->last_visible_first_y + 1);
+    if (!space_controller_get_2d_view(&ww->space_view->controller, &v_100k) ||
+        v_100k.width != 316 || v_100k.height != 316 ||
+        !gtk_widget_get_visible(ww->space_view->scrollbar) ||
+        !gtk_widget_get_visible(ww->space_view->vscrollbar) ||
+        ww->space_view->last_draw_width >= 4000 ||
+        ww->space_view->last_draw_height >= 1000 ||
+        ww->space_view->last_visible_first != 0 ||
+        ww->space_view->last_visible_first_y != 0 ||
+        drawn_2d_init <= 0 || drawn_2d_init >= 2500) {
+        fprintf(stderr, "FAIL: Near-100k 2D virtualized viewport check failed (drawn=%d, X[%d..%d], Y[%d..%d]).\n",
+                drawn_2d_init,
+                ww->space_view->last_visible_first, ww->space_view->last_visible_last,
+                ww->space_view->last_visible_first_y, ww->space_view->last_visible_last_y);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    uint64_t draws_2d_100k_s = ww->space_view->draw_count;
+    space_view_scroll_to_2d(ww->space_view, 2500.0, 2000.0);
+    wait_for_space_view_draw(ww->space_view, draws_2d_100k_s);
+    int drawn_2d_mid = (ww->space_view->last_visible_last - ww->space_view->last_visible_first + 1) *
+                       (ww->space_view->last_visible_last_y - ww->space_view->last_visible_first_y + 1);
+    if (ww->space_view->last_visible_first <= 50 || ww->space_view->last_visible_first_y <= 20 ||
+        drawn_2d_mid <= 0 || drawn_2d_mid >= 2500) {
+        fprintf(stderr, "FAIL: Near-100k 2D both-axis scroll unexpected (drawn=%d X[%d..%d] Y[%d..%d]).\n",
+                drawn_2d_mid,
+                ww->space_view->last_visible_first, ww->space_view->last_visible_last,
+                ww->space_view->last_visible_first_y, ww->space_view->last_visible_last_y);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    if (!space_view_hover_cell_2d(ww->space_view, 100, 100) ||
+        !strstr(space_view_get_readout_text(ww->space_view), "req=[100, 100]")) {
+        fprintf(stderr, "FAIL: Near-100k 2D hover readout failed (got '%s').\n",
+                space_view_get_readout_text(ww->space_view));
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    printf("  -> OK: 2D heatmap, bottom-left origin, unsafe max, wide/tall/99,856-cell virtualized scrolling & full-vector readout verified.\n");
+
+    /* CHECK 14/14: Page Removal, Dynamic Recreation & Observer Disposal */
+    printf("[CHECK 14/14] Testing dynamic page removal, recreation, and observer lifecycle...\n");
 
     /* Ensure demo baseline is active */
     gui_model_load_demo(model);
@@ -2131,7 +2380,7 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     printf("  -> OK: Dynamic page removal, recreation, and complete observer cleanup verified.\n");
 
     printf("\n============================================================\n");
-    printf(" ALL 12 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
+    printf(" ALL 14 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
     printf("============================================================\n\n");
     return 0;
 }
