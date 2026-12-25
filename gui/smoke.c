@@ -40,6 +40,8 @@ static bool wait_for_space_view_draw(SpaceView *sv, uint64_t prev_draws) {
     return sv->draw_count > prev_draws;
 }
 
+static void fill_history_to_capacity(GuiModel *model);
+
 int gui_smoke_test_main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
@@ -2583,7 +2585,7 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
     if (hw->total_event_count != hist_before_deny + 1 || hw->visible_row_count != hw->total_event_count ||
-        gtk_widget_get_visible(hw->empty_box) || !gtk_widget_get_visible(hw->box_rows)) {
+        gtk_widget_get_visible(hw->empty_box) || !gtk_widget_get_visible(hw->list_scrolled)) {
         fprintf(stderr, "FAIL: History page did not update live after denied request (before=%d, after=%d, vis=%d).\n",
                 hist_before_deny, hw->total_event_count, hw->visible_row_count);
         gtk_window_destroy(GTK_WINDOW(win));
@@ -2622,7 +2624,7 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     g_signal_emit_by_name(hw->btn_clear, "clicked");
     process_pending_events();
     if (gui_model_get_history_count(model) != 0 || hw->total_event_count != 0 ||
-        !gtk_widget_get_visible(hw->empty_box) || gtk_widget_get_visible(hw->box_rows) ||
+        !gtk_widget_get_visible(hw->empty_box) || gtk_widget_get_visible(hw->list_scrolled) ||
         gtk_widget_get_sensitive(hw->btn_clear)) {
         fprintf(stderr, "FAIL: Clear button did not transition History page to clean empty state.\n");
         gtk_window_destroy(GTK_WINDOW(win));
@@ -2633,15 +2635,45 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     gui_model_submit_request(model, 4, req_hist_deny, NULL);
     process_pending_events();
     if (hw->total_event_count != 1 || gtk_widget_get_visible(hw->empty_box) ||
-        !gtk_widget_get_visible(hw->box_rows)) {
+        !gtk_widget_get_visible(hw->list_scrolled)) {
         fprintf(stderr, "FAIL: Post-clear denied request did not leave empty state.\n");
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
     }
 
-    printf("  -> OK: Event History live denial updates, filter, clear/empty state & 8-res width (%d <= %d) verified.\n",
-           hist_min_w, def_win_w);
+    /* Verify hidden-page deferral and bounded GtkListView row creation at 500 events */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "dashboard");
+    process_pending_events();
+    uint64_t syncs_before_hidden = hw->sync_count;
+    fill_history_to_capacity(model);
+    process_pending_events();
+    if (hw->sync_count != syncs_before_hidden || !hw->needs_refresh) {
+        fprintf(stderr, "FAIL: History page rebuilt while hidden (before=%lu, after=%lu, needs=%d).\n",
+                (unsigned long)syncs_before_hidden, (unsigned long)hw->sync_count, hw->needs_refresh);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "history");
+    for (int i = 0; i < 60 && hw->setup_row_count == 0; i++) {
+        process_pending_events();
+        g_usleep(5000);
+    }
+    process_pending_events();
+    if (hw->sync_count != syncs_before_hidden + 1 || hw->needs_refresh ||
+        hw->total_event_count != GUI_HISTORY_CAPACITY ||
+        hw->setup_row_count <= 0 || hw->setup_row_count >= 80) {
+        fprintf(stderr, "FAIL: GtkListView virtualization check failed at 500 events (total=%d, setup_rows=%d, syncs=%lu).\n",
+                hw->total_event_count, hw->setup_row_count, (unsigned long)hw->sync_count);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    printf("  -> OK: Event History live denial, filter, clear, hidden deferral, 8-res width (%d <= %d), and bounded rows (%d/%d) verified.\n",
+           hist_min_w, def_win_w, hw->setup_row_count, GUI_HISTORY_CAPACITY);
 
     /* CHECK 16/16: Page Removal, Dynamic Recreation & Observer Disposal */
     printf("[CHECK 16/16] Testing dynamic page removal, recreation, and observer lifecycle...\n");
@@ -3019,8 +3051,8 @@ int gui_history_benchmark_main(int argc, char *argv[]) {
             if (ms > max_ms) max_ms = ms;
         }
     }
-    printf("HIST_BENCH change_filter  | avg=%7.3f ms | min=%7.3f ms | max=%7.3f ms\n",
-           sum_ms / runs, min_ms, max_ms);
+    printf("HIST_BENCH change_filter  | avg=%7.3f ms | min=%7.3f ms | max=%7.3f ms | setup_rows=%d | bound_rows=%d\n",
+           sum_ms / runs, min_ms, max_ms, hw->setup_row_count, hw->bound_row_count);
 
     gtk_window_destroy(GTK_WINDOW(win));
     for (int i = 0; i < 10; i++) process_pending_events();

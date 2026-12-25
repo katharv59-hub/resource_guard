@@ -350,3 +350,13 @@ spinbutton:focus {
     color: #94a3b8;
     font-style: italic;
 }
+
+listview.history-list {
+    background-color: transparent;
+}
+
+listview.history-list > row {
+    background-color: transparent;
+    padding: 0;
+    margin: 0;
+}

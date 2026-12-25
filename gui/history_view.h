@@ -1,7 +1,7 @@
 /* ResourceGuard GTK4 Event History Page — header.
- * Displays the recorded GuiModel event log (newest first) with result
- * filtering, clear action, explicit empty state, and automatic updates
- * across granted, denied, waiting, invalid, commit, and load events. */
+ * Displays the recorded GuiModel event log (newest first) using GtkListView
+ * virtualization so only visible viewport rows allocate widgets, with
+ * hidden-page refresh deferral, result filtering, clear, and empty states. */
 
 #ifndef GUI_HISTORY_VIEW_H
 #define GUI_HISTORY_VIEW_H
@@ -21,6 +21,7 @@ typedef enum {
 typedef struct {
     GuiModel  *model;
     GtkWidget *window;
+    GtkWidget *page_box;
 
     GtkWidget *dropdown_filter;
     GtkWidget *btn_clear;
@@ -30,11 +31,23 @@ typedef struct {
     GtkWidget *empty_box;
     GtkWidget *label_empty_title;
     GtkWidget *label_empty_subtitle;
-    GtkWidget *box_rows;
+    GtkWidget *list_scrolled;
+    GtkWidget *list_view;
+
+    GListStore         *store;
+    GtkCustomFilter    *filter;
+    GtkFilterListModel *filter_model;
+    GtkNoSelection     *selection;
 
     HistoryResultFilter active_filter;
-    int visible_row_count;
-    int total_event_count;
+    int      visible_row_count;
+    int      total_event_count;
+    int      setup_row_count;
+    int      bound_row_count;
+    uint64_t sync_count;
+    uint64_t last_synced_newest_seq;
+    int      last_synced_count;
+    bool     needs_refresh;
 } HistoryWidgets;
 
 GtkWidget *gui_page_history_create(GuiModel *model, GtkWidget *window);

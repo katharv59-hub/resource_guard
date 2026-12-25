@@ -359,6 +359,16 @@ static const char *GUI_STYLE_CSS_PART2 =
 "    font-size: 12px;\n"
 "    color: #94a3b8;\n"
 "    font-style: italic;\n"
+"}\n"
+"\n"
+"listview.history-list {\n"
+"    background-color: transparent;\n"
+"}\n"
+"\n"
+"listview.history-list > row {\n"
+"    background-color: transparent;\n"
+"    padding: 0;\n"
+"    margin: 0;\n"
 "}\n";
 
 static bool s_style_initialized = false;
