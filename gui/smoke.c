@@ -2677,8 +2677,204 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     printf("  -> OK: Event History live denial, filter, clear, hidden deferral, 8-res width (%d <= %d), and bounded rows (%d/%d) verified.\n",
            hist_min_w, def_win_w, hw->setup_row_count, GUI_HISTORY_CAPACITY);
 
-    /* CHECK 16/16: Page Removal, Dynamic Recreation & Observer Disposal */
-    printf("[CHECK 16/16] Testing dynamic page removal, recreation, and observer lifecycle...\n");
+    /* CHECK 16/17: Concurrency Lab (Preconditions, GTask Run, TOCTOU Pair, 8-Res Width, Mid-Run Removal) */
+    printf("[CHECK 16/17] Testing Concurrency Lab GTask execution, TOCTOU pair, 8-res width & mid-run removal...\n");
+
+    gui_model_load_demo(model);
+    process_pending_events();
+
+    GtkWidget *conc_page = gtk_stack_get_child_by_name(GTK_STACK(stack), "concurrency");
+    ConcurrencyWidgets *cw = gui_concurrency_view_get_widgets(conc_page);
+    if (!conc_page || !cw) {
+        fprintf(stderr, "FAIL: Concurrency Lab page missing from stack.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "concurrency");
+    process_pending_events();
+
+    /* 16.1 Run disabled when uncommitted draft or unsafe state exists, enabled on valid safe state */
+    if (!gtk_widget_get_sensitive(cw->btn_run)) {
+        fprintf(stderr, "FAIL: Run button should be enabled on safe demo baseline.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_alloc(model, 0, 0, 1);
+    /* Trigger page refresh via navigation */
+    gui_window_switch_to_page(win, "dashboard");
+    process_pending_events();
+    gui_window_switch_to_page(win, "concurrency");
+    process_pending_events();
+    if (gtk_widget_get_sensitive(cw->btn_run)) {
+        fprintf(stderr, "FAIL: Run button must be disabled while uncommitted draft exists.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gui_model_init_draft_from_current(model);
+    char conc_err[256] = {0};
+    if (!gui_model_load_scenario(model, "tests/scenarios/unsafe_initial.txt", conc_err, sizeof(conc_err))) {
+        fprintf(stderr, "FAIL: Failed to load unsafe_initial.txt for Concurrency Lab precondition check.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    process_pending_events();
+    if (gtk_widget_get_sensitive(cw->btn_run)) {
+        fprintf(stderr, "FAIL: Run button must be disabled when committed state is unsafe.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    gui_model_load_demo(model);
+    process_pending_events();
+    if (!gtk_widget_get_sensitive(cw->btn_run)) {
+        fprintf(stderr, "FAIL: Run button not re-enabled after reloading safe demo.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 16.2 SAFE mode async GTask run: Run disabled while active, 0 invalid + 0 unsafe */
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(cw->dropdown_mode), 0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_reqs), 20.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_think_us), 50.0);
+    g_signal_emit_by_name(cw->btn_run, "clicked");
+    if (!cw->is_running || gtk_widget_get_sensitive(cw->btn_run)) {
+        fprintf(stderr, "FAIL: Run button must be disabled while GTask is running.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    for (int i = 0; i < 400 && cw->is_running; i++) {
+        process_pending_events();
+        g_usleep(5000);
+    }
+    process_pending_events();
+    if (cw->is_running || !cw->has_last_result || !cw->last_result_summary.ok ||
+        cw->last_result_summary.results.granted <= 0 ||
+        cw->last_result_summary.results.invariant_violations != 0 ||
+        cw->last_result_summary.results.unsafe_states_observed != 0 ||
+        !gtk_widget_get_visible(cw->list_scrolled)) {
+        fprintf(stderr, "FAIL: SAFE mode GTask run failed or produced violations.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 16.3 Editable TOCTOU pair rejection explanation + conflicting TOCTOU pair assertion */
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(cw->dropdown_mode), 1);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), TRUE);
+    process_pending_events();
+
+    /* Reject duplicate PID */
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_pid_a), 1.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_pid_b), 1.0);
+    g_signal_emit_by_name(cw->btn_run, "clicked");
+    if (cw->is_running || !gtk_widget_get_visible(cw->banner_error)) {
+        fprintf(stderr, "FAIL: Duplicate PID in TOCTOU pair should be rejected with explanation.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* Known conflicting TOCTOU pair: P1=[1,2,0], P4=[3,2,0] -> invalid + unsafe > 0 */
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_pid_b), 4.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_a[0]), 1.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_a[1]), 2.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_a[2]), 0.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_b[0]), 3.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_b[1]), 2.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_b[2]), 0.0);
+    g_signal_emit_by_name(cw->btn_run, "clicked");
+    for (int i = 0; i < 400 && cw->is_running; i++) {
+        process_pending_events();
+        g_usleep(5000);
+    }
+    process_pending_events();
+    int total_bad = cw->last_result_summary.results.invariant_violations +
+                    cw->last_result_summary.results.unsafe_states_observed;
+    if (cw->is_running || !cw->has_last_result || !cw->last_result_summary.ok || total_bad <= 0) {
+        fprintf(stderr, "FAIL: Conflicting TOCTOU pair must yield invalid + unsafe > 0 (got %d).\n",
+                total_bad);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 16.4 8-resource layout fit on Concurrency Lab with TOCTOU pair inputs visible */
+    gui_model_init_draft_from_current(model);
+    gui_model_set_draft_dimensions(model, 2, BANKER_MAX_RES);
+    for (int r = 0; r < BANKER_MAX_RES; r++) {
+        gui_model_set_draft_total(model, r, 4);
+        gui_model_set_draft_alloc(model, 0, r, 0);
+        gui_model_set_draft_max(model, 0, r, 2);
+        gui_model_set_draft_alloc(model, 1, r, 0);
+        gui_model_set_draft_max(model, 1, r, 2);
+    }
+    gui_model_auto_calculate_draft_available(model);
+    if (!gui_model_commit_draft(model)) {
+        fprintf(stderr, "FAIL: Failed to commit 8-resource safe state for Concurrency Lab width check.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    process_pending_events();
+    int conc_min_w = 0, conc_nat_w = 0, cwin_min_w = 0, cwin_nat_w = 0;
+    gtk_widget_measure(conc_page, GTK_ORIENTATION_HORIZONTAL, -1, &conc_min_w, &conc_nat_w, NULL, NULL);
+    gtk_widget_measure(win, GTK_ORIENTATION_HORIZONTAL, -1, &cwin_min_w, &cwin_nat_w, NULL, NULL);
+    int cwin_real_w = gtk_widget_get_width(win);
+    if (conc_min_w > def_win_w || cwin_min_w > def_win_w || cwin_real_w > 1280) {
+        fprintf(stderr, "FAIL: Concurrency Lab exceeds default width (%d res): conc_min=%d, win_min=%d, win_w=%d, def=%d.\n",
+                BANKER_MAX_RES, conc_min_w, cwin_min_w, cwin_real_w, def_win_w);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    /* 16.5 Mid-run page removal safety */
+    gui_model_load_demo(model);
+    process_pending_events();
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(cw->dropdown_mode), 0);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), FALSE);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_procs), 4.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_reqs), 30.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_think_us), 250.0);
+    g_signal_emit_by_name(cw->btn_run, "clicked");
+    if (gui_concurrency_active_task_count() <= 0) {
+        fprintf(stderr, "FAIL: Expected active Concurrency GTask before mid-run page removal.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_remove(GTK_STACK(stack), conc_page);
+    process_pending_events();
+    for (int i = 0; i < 400 && gui_concurrency_active_task_count() > 0; i++) {
+        process_pending_events();
+        g_usleep(5000);
+    }
+    process_pending_events();
+    if (gui_concurrency_active_task_count() != 0 || model->observer_count != 5) {
+        fprintf(stderr, "FAIL: Mid-run page removal did not cleanly drain task/observer (tasks=%d, obs=%d).\n",
+                gui_concurrency_active_task_count(), model->observer_count);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    GtkWidget *restored_conc = gui_page_concurrency_create(model, win);
+    gtk_stack_add_titled(GTK_STACK(stack), restored_conc, "concurrency", "Concurrency Lab");
+    process_pending_events();
+
+    printf("  -> OK: Concurrency Lab SAFE/TOCTOU pair (violations=%d), rejections, 8-res width (%d <= %d) & mid-run removal verified.\n",
+           total_bad, conc_min_w, def_win_w);
+
+    /* CHECK 17/17: Page Removal, Dynamic Recreation, Mid-Run Window Close & Observer Disposal */
+    printf("[CHECK 17/17] Testing dynamic page removal, recreation, mid-run close & observer lifecycle...\n");
 
     /* Ensure demo baseline is active */
     gui_model_load_demo(model);
@@ -2742,18 +2938,45 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
 
-    /* 3. Keep GuiModel alive independently while window/pages are destroyed */
+    /* 3. Keep GuiModel alive independently, launch a GTask mid-run, and close the window mid-run */
+    GtkWidget *conc_for_close = gtk_stack_get_child_by_name(GTK_STACK(stack), "concurrency");
+    ConcurrencyWidgets *cw_close = gui_concurrency_view_get_widgets(conc_for_close);
+    if (!cw_close) {
+        fprintf(stderr, "FAIL: Recreated Concurrency Lab page missing before mid-run close check.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "concurrency");
+    process_pending_events();
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(cw_close->dropdown_mode), 0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw_close->spin_procs), 4.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw_close->spin_reqs), 30.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw_close->spin_think_us), 250.0);
+    g_signal_emit_by_name(cw_close->btn_run, "clicked");
+    if (gui_concurrency_active_task_count() <= 0) {
+        fprintf(stderr, "FAIL: Expected active Concurrency GTask before mid-run window close.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
     g_object_steal_data(G_OBJECT(win), "gui-model");
 
     gtk_window_destroy(GTK_WINDOW(win));
+    for (int i = 0; i < 400 && gui_concurrency_active_task_count() > 0; i++) {
+        process_pending_events();
+        g_usleep(5000);
+    }
     for (int i = 0; i < 20; i++) {
         process_pending_events();
     }
 
-    /* Verify all observers have been disposed and model has no stale callbacks */
-    if (model->observer_count != 0 || model->history_observer_count != 0) {
-        fprintf(stderr, "FAIL: Expected 0 state + 0 history observers after teardown, found %d + %d.\n",
-                model->observer_count, model->history_observer_count);
+    /* Verify GTask completed cleanly and all observers have been disposed */
+    if (gui_concurrency_active_task_count() != 0 ||
+        model->observer_count != 0 || model->history_observer_count != 0) {
+        fprintf(stderr, "FAIL: Mid-run close cleanup incomplete (tasks=%d, obs=%d, hist_obs=%d).\n",
+                gui_concurrency_active_task_count(), model->observer_count, model->history_observer_count);
         g_free(model);
         g_object_unref(app);
         return 1;
@@ -2766,10 +2989,10 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     g_free(model);
     g_object_unref(app);
 
-    printf("  -> OK: Dynamic page removal, recreation, and complete observer cleanup verified.\n");
+    printf("  -> OK: Dynamic page removal, recreation, mid-run window close, and complete observer cleanup verified.\n");
 
     printf("\n============================================================\n");
-    printf(" ALL 16 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
+    printf(" ALL 17 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
     printf("============================================================\n\n");
     return 0;
 }

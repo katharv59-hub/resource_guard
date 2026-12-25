@@ -4,6 +4,7 @@
 #include "app.h"
 #include "window.h"
 #include "style.h"
+#include "concurrency_view.h"
 
 static void on_startup(GApplication *app, gpointer user_data) {
     (void)app;
@@ -77,6 +78,16 @@ static void on_activate(GApplication *app, gpointer user_data) {
             gui_model_submit_request(model, 4, req_wait, NULL);
             gui_model_submit_request(model, 1, req_need, NULL);
             gui_window_switch_to_page(win, "history");
+        }
+    } else if (g_object_get_data(G_OBJECT(app), "demo-concurrency")) {
+        gui_window_switch_to_page(win, "concurrency");
+        GtkWidget *stack = gui_window_get_stack(win);
+        GtkWidget *conc_page = stack ? gtk_stack_get_child_by_name(GTK_STACK(stack), "concurrency") : NULL;
+        ConcurrencyWidgets *cw = gui_concurrency_view_get_widgets(conc_page);
+        if (cw) {
+            gtk_drop_down_set_selected(GTK_DROP_DOWN(cw->dropdown_mode), 1);
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), TRUE);
+            g_signal_emit_by_name(cw->btn_run, "clicked");
         }
     }
     gtk_window_present(GTK_WINDOW(win));

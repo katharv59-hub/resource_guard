@@ -30,9 +30,9 @@ It is built as two separate layers:
 | Scenario file loader | **Done** |
 | Unit + property tests (`make test`, `make test_model`) | **Done**: `test_banker` and `test_model` pass in CI |
 | Terminal front end (`banker_cli`) | **Done**: includes `why` command |
-| GTK4 GUI (`gui/`, requires GTK 4.16+) | **Done (`M6 Phase 4` merged into `main`; `M7.1` Event History done)**: Dashboard, System Resources, Safety Analysis, Request Simulator, Why-not Intelligence (`M6.4.1`–`M6.4.7`), Event History (`M7.1`), and Xvfb smoke test (`make gui`, `make test_gui`) |
-| `pthread` concurrency simulation (`engine/threading.c`) | **Engine & tests done (`make test_threads`)**: safe mutex vs split TOCTOU mode; Concurrency Lab GUI page is a Milestone 7 placeholder |
-| Event History GUI page (`M7.1`) | **Done**: 500-event ring buffer (`gui/model.c`), newest-first log, result filter, clear, live updates across denied/waiting/invalid requests, no disk export |
+| GTK4 GUI (`gui/`, requires GTK 4.16+) | **Done (`M6 Phase 4` & `M7.1` merged into `main`; `M7.2` Concurrency Lab done)**: Dashboard, System Resources, Safety Analysis, Request Simulator, Why-not Intelligence (`M6.4.1`–`M6.4.7`), Concurrency Lab (`M7.2`), Event History (`M7.1`), and Xvfb smoke test (`make gui`, `make test_gui`) |
+| `pthread` concurrency simulation & Concurrency Lab (`engine/threading.c`, `gui/lab_runner.c`, `gui/concurrency_view.c`) | **Done (`make test_threads`, `make test_lab_runner`, GTK4 UI)**: Safe Mutex vs Split TOCTOU mode, per-grant/release invariant checks, deterministic TOCTOU pair, async `GTask` + `GtkListView` UI |
+| Event History GUI page (`M7.1`) | **Done**: 500-event ring buffer (`gui/model.c`), virtualized `GtkListView`, result filter, clear, live updates across denied/waiting/invalid requests, no disk export |
 
 Everything the GUI will show must come from the engine. Nothing in this repository is hard-coded for display.
 
@@ -319,12 +319,12 @@ test of an error (see `tests/scenarios/`).
     - **2D Heatmap (`m = 2`):** bottom-left `(0, 0)` origin grid (`X` left-to-right, `Y` bottom-to-top) with axis labels, marker tags, unsafe-max indicator, and 2D virtualized scrolling up to 100,000 cells
     - **3+ Resource Slices (`m >= 3`):** X/Y axis dropdowns and bounded pinned-resource spin controls over the collected snapshot with zero engine reruns, live pinned-coordinate summary, and out-of-slice jump buttons
     - **Explicit states:** `NO DATA`, `OVERSIZED (>100k)`, and `HISTORICAL` snapshot labeling when system state changes after capture
-  - **Event History (`M7.1`, `gui/history_view.c`):** newest-first audit log of the latest 500 `GuiModel` events (scenario loads, draft commits, and granted/denied/waiting/invalid requests) stored by value in a ring buffer, with result filtering, Clear button, explicit empty states, live updates after denied requests, and responsive 8-resource layout (no disk export)
-- **Concurrency engine (`engine/threading.c`):** POSIX threads safe vs TOCTOU race simulation (`make test_threads`)
+  - **Event History (`M7.1`, `gui/history_view.c`):** virtualized `GtkListView` log of the latest 500 `GuiModel` events (scenario loads, draft commits, and granted/denied/waiting/invalid requests) stored by value in a ring buffer, with result filtering, Clear button, explicit empty states, live updates after denied requests, and responsive 8-resource layout (no disk export)
+  - **Concurrency Lab (`M7.2`, `gui/lab_runner.c`, `gui/concurrency_view.c`):** runs Safe Mutex vs Split TOCTOU `ThreadSim` simulations (capped at `100` requests/proc and `1000 us` delays) plus editable deterministic TOCTOU pairs asynchronously in a single `GTask` (`g_application_hold` until finished), reporting invalid violations and unsafe observations separately in telemetry + a virtualized `GtkListView`
+- **Concurrency engine (`engine/threading.c`):** POSIX threads safe vs TOCTOU race simulation with per-grant/release invariant verification (`make test_threads`)
 
 ### Planned
 
-- **Concurrency Lab GUI page:** placeholder page in `gui/pages.c` scheduled for Milestone 7
 - **Scenario export:** save/export system state and history as JSON or CSV
 
 ---
@@ -345,8 +345,9 @@ resourceguard/
 │   ├── test_space_controller.c  # pure-C11 M6.4.2 SpaceController state/slice tests
 │   ├── bench_whynot.c           # M6.4.7 collection and memory benchmark
 │   ├── test_threading.c         # POSIX thread safe vs TOCTOU tests
+│   ├── test_lab_runner.c        # M7.2 Concurrency Lab runner & limit tests
 │   └── scenarios/               # demo.txt and deliberate invalid/unsafe states
-├── gui/                         # GTK4 (4.16+) front end, GuiModel/SpaceController/SpaceView/HistoryView, Xvfb smoke test
+├── gui/                         # GTK4 (4.16+) front end, GuiModel/Space/History/Concurrency views, Xvfb smoke test
 ├── legacy/                      # original terminal program for reference
 ├── docs/                        # implementation plan, handoff notes, report
 ├── .github/workflows/ci.yml
@@ -398,11 +399,12 @@ make test_space_model       # pure-C11 SpaceModel tests (M6.4.1, no GTK required
 make test_space_controller  # pure-C11 SpaceController tests (M6.4.2, no GTK required)
 make bench_whynot           # M6.4.7 collection and memory benchmark
 make test_threads           # POSIX thread concurrency simulation tests (Linux)
+make test_lab_runner        # Concurrency Lab runner tests (M7.2, Linux)
 make gui                    # builds resourceguard_gui (requires GTK 4.16+)
 make test_gui               # runs --smoke-test under Xvfb
 ```
 
-Demo & benchmark flags for `resourceguard_gui`: `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--demo-history`, `--benchmark` (under Xvfb or desktop display).
+Demo & benchmark flags for `resourceguard_gui`: `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--demo-history`, `--demo-concurrency`, `--benchmark`, `--bench-history` (under Xvfb or desktop display).
 
 The Makefile is in the repository root. Its recipe lines use real TAB characters; if you copy a Makefile from
 somewhere and `make` says "missing separator", that is why.
@@ -595,7 +597,7 @@ Pick two or three. Each is something a plain Banker's demo does not have, and ea
 
 **Phase 5: Advanced (choose one or two)**
 - [x] Multi-threaded engine (`engine/threading.c` — `pthread` + transaction-level mutex; controlled TOCTOU demonstration)
-- [ ] Live Concurrency Lab GUI page (Milestone 7 placeholder)
+- [x] Live Concurrency Lab GUI page (`M7.2` — `gui/lab_runner.c` + `gui/concurrency_view.c`)
 - [ ] Complexity / cache performance study
 - [ ] Process lifecycle (arrive, finish) and deadlock-detection mode
 - [ ] Resource-allocation graph view

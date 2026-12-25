@@ -1,7 +1,7 @@
-# ResourceGuard M7.1 Handoff — Event History (with M6 Phase 4 Merged into `main`)
+# ResourceGuard M7.2 Handoff — Concurrency Lab (after M6.4 & M7.1 Merged into `main`)
 
-- **Branch**: `feature/m7-event-history`
-- **Base Commit**: `837b480f3b4dd0d5579112f310954be55b045069` (`main`, containing fast-forward merged `M6 Phase 4` visualization)
+- **Branch**: `feature/m7-concurrency-lab`
+- **Base Commit**: `e6c21cc87303feaf5ee850325c54697f7e5d6d35` (`main`, containing fast-forward merged `M6 Phase 4` + `M7.1` Event History)
 - **Host Environment**: Windows (MinGW GCC 6.3.0; no WSL, no `pkg-config`/GTK4, no `xvfb-run`, no `pthread.h`); CI verified on `ubuntu-26.04` (GCC 15.2.0, GTK 4.22.4, Xvfb).
 
 ---
@@ -118,9 +118,15 @@ Measured across 2 warm-up + 10 recorded iterations per case at 500 stored events
 
 `GtkListView` pooled rows at `500` events: `setup_rows = 205`, `bound_rows = 205` (`< 250`).
 
+14. **M7.2 Concurrency Lab Engine Checks, Runner & GTK4 Page (`engine/threading.c`, `gui/lab_runner.[ch]`, `gui/concurrency_view.[ch]`, `tests/test_lab_runner.c`)**:
+    - `engine/threading.c` (`6e6bc8b`): `worker_safe` now calls `banker_validate` and `banker_is_safe` after every grant and every release (zero-Need, probabilistic, completion) while still holding `state_mtx`, incrementing `invariant_violations` and `unsafe_states_observed` and logging `TSIM_VIOLATION_INVALID`/`TSIM_VIOLATION_UNSAFE` outside the lock. Verified deliberately broken invalid + unsafe state detection temporarily on `tmp/verify-safe-check` (`51747925633`, `51748142199`) before deleting the throwaway branch.
+    - `gui/lab_runner.[ch]` (`0dad6b8`): Pure C11 + POSIX-threads adapter (no GTK) that copies initial `BankerState`, `ThreadSimConfig`, and `ThreadSimToctouPair`, enforces limits (`1..100` requests/proc, `0..1000 us` think/gap delays), validates safe initial state and distinct individually-grantable TOCTOU pair requests with clear rejection reasons, runs `tsim`, and returns copied `ThreadSimResults` + `ThreadSimEvent[]`. Covered by `tests/test_lab_runner.c` (normal, TSan, ASan+UBSan in CI).
+    - `gui/concurrency_view.[ch]` (`dcfb0f9`): Executes each simulation asynchronously via one `GTask` without exposing `GuiModel` or widgets to the worker thread, holds `GApplication` until `GTask` completes, disables Run while running / unloaded / uncommitted draft / unsafe current state, keeps TOCTOU pair inputs editable with clear rejection explanations, displays invalid violations and unsafe states separately, renders events in a virtualized `GtkListView`, fits the default window with `8` resources, and safely ignores completion updates when closed or removed mid-run via a main-thread `ConcurrencyViewToken`.
+    - Added `--demo-concurrency`, `CHECK 16`–`17` in `gui/smoke.c` (including conflicting pair `invariant_violations + unsafe_states_observed > 0`, mid-run page removal, and mid-run window close), CI `gtk4-concurrency-screenshot`, and updated `README.md`.
+
 ---
 
 ## 4. What Is Next
 
-1. Review `feature/m7-event-history` for merge into `main` (do not merge without explicit user authorization).
-2. **M7.2 (future scope)**: Concurrency Lab GUI page.
+1. Review `feature/m7-concurrency-lab` for merge into `main` (do not merge without explicit user authorization).
+2. Phase 6 Release documentation/tags when ready.
