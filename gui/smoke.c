@@ -41,6 +41,14 @@ static bool wait_for_space_view_draw(SpaceView *sv, uint64_t prev_draws) {
     return sv->draw_count > prev_draws;
 }
 
+static int count_flow_box_children(GtkWidget *flow) {
+    int count = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(flow); c; c = gtk_widget_get_next_sibling(c)) {
+        count++;
+    }
+    return count;
+}
+
 static void fill_history_to_capacity(GuiModel *model);
 
 static gint g_smoke_critical_count = 0;
@@ -2855,6 +2863,18 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
     process_pending_events();
+
+    /* Verify exact pair input count after resource count change (3 -> 8) */
+    int cnt_a_8 = count_flow_box_children(cw->flow_req_a);
+    int cnt_b_8 = count_flow_box_children(cw->flow_req_b);
+    if (cnt_a_8 != BANKER_MAX_RES || cnt_b_8 != BANKER_MAX_RES) {
+        fprintf(stderr, "FAIL: Expected %d pair inputs per arm after 8-res load, got A=%d B=%d.\n",
+                BANKER_MAX_RES, cnt_a_8, cnt_b_8);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
     int conc_min_w = 0, conc_nat_w = 0, cwin_min_w = 0, cwin_nat_w = 0;
     gtk_widget_measure(conc_page, GTK_ORIENTATION_HORIZONTAL, -1, &conc_min_w, &conc_nat_w, NULL, NULL);
     gtk_widget_measure(win, GTK_ORIENTATION_HORIZONTAL, -1, &cwin_min_w, &cwin_nat_w, NULL, NULL);
@@ -2867,9 +2887,18 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
 
-    /* 16.5 Mid-run page removal safety */
+    /* 16.5 Load a scenario with a different resource count (8 -> 3) & verify exact pair inputs + mid-run removal */
     gui_model_load_demo(model);
     process_pending_events();
+    int cnt_a_3 = count_flow_box_children(cw->flow_req_a);
+    int cnt_b_3 = count_flow_box_children(cw->flow_req_b);
+    if (cnt_a_3 != 3 || cnt_b_3 != 3 || cw->configured_res != 3) {
+        fprintf(stderr, "FAIL: Expected 3 pair inputs per arm after loading demo (3 res), got A=%d B=%d (cfg=%d).\n",
+                cnt_a_3, cnt_b_3, cw->configured_res);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
     gtk_drop_down_set_selected(GTK_DROP_DOWN(cw->dropdown_mode), 0);
     gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), FALSE);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_procs), 4.0);

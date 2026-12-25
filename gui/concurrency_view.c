@@ -281,7 +281,7 @@ static void clear_flow_box(GtkWidget *flow) {
     GtkWidget *child = gtk_widget_get_first_child(flow);
     while (child) {
         GtkWidget *next = gtk_widget_get_next_sibling(child);
-        gtk_box_remove(GTK_BOX(flow), child);
+        gtk_flow_box_remove(GTK_FLOW_BOX(flow), child);
         child = next;
     }
 }
