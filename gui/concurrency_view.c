@@ -159,8 +159,9 @@ static GtkWidget *make_badge(const char *text, const char *css_class) {
 }
 
 static GtkWidget *make_metric_tile(const char *title, GtkWidget **out_value_label) {
-    GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_add_css_class(tile, "card");
+    gtk_widget_add_css_class(tile, "metric-tile");
 
     GtkWidget *lbl_t = make_wrapped_label(title, "card-subtitle");
     GtkWidget *lbl_v = make_wrapped_label("0", "card-title");
@@ -664,6 +665,7 @@ static void on_concurrency_destroy(GtkWidget *widget, gpointer user_data) {
     ConcurrencyWidgets *w = (ConcurrencyWidgets *)user_data;
     if (!w) return;
     concurrency_detach(w);
+    w->outer_scrolled = NULL;
     w->page_box = NULL;
 }
 
@@ -699,13 +701,22 @@ GtkWidget *gui_page_concurrency_create(GuiModel *model, GtkWidget *window) {
     w->window = window;
     w->view_token = view_token_new(w);
 
+    GtkWidget *outer_scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(outer_scrolled),
+                                   GTK_POLICY_NEVER,
+                                   GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_hexpand(outer_scrolled, TRUE);
+    gtk_widget_set_vexpand(outer_scrolled, TRUE);
+    w->outer_scrolled = outer_scrolled;
+
     GtkWidget *page_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_add_css_class(page_box, "page-container");
     gtk_widget_set_vexpand(page_box, TRUE);
     w->page_box = page_box;
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(outer_scrolled), page_box);
 
-    g_signal_connect(page_box, "map",     G_CALLBACK(on_concurrency_map),     w);
-    g_signal_connect(page_box, "destroy", G_CALLBACK(on_concurrency_destroy), w);
+    g_signal_connect(outer_scrolled, "map",     G_CALLBACK(on_concurrency_map),     w);
+    g_signal_connect(outer_scrolled, "destroy", G_CALLBACK(on_concurrency_destroy), w);
     gui_model_add_observer(model, on_concurrency_model_changed, w);
 
     /* 1. Header & Controls Card */
@@ -849,13 +860,15 @@ GtkWidget *gui_page_concurrency_create(GuiModel *model, GtkWidget *window) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(w->list_scrolled),
                                    GTK_POLICY_NEVER,
                                    GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(w->list_scrolled), 260);
     gtk_widget_set_vexpand(w->list_scrolled, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(w->list_scrolled), w->list_view);
     gtk_widget_set_visible(w->list_scrolled, FALSE);
     gtk_box_append(GTK_BOX(page_box), w->list_scrolled);
 
     concurrency_refresh(w);
-    g_object_set_data_full(G_OBJECT(page_box), "concurrency_widgets", w, on_concurrency_free);
+    g_object_set_data(G_OBJECT(page_box), "concurrency_widgets", w);
+    g_object_set_data_full(G_OBJECT(outer_scrolled), "concurrency_widgets", w, on_concurrency_free);
 
-    return page_box;
+    return outer_scrolled;
 }

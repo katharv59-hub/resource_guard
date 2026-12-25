@@ -2875,13 +2875,72 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         return 1;
     }
 
+    /* Run an 8-resource simulation to populate events, then keep pair inputs open
+     * to verify height fit, scrolling reachability, usable list height, and virtualization. */
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), FALSE);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_procs), 2.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_reqs), 60.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_think_us), 0.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_gap_us), 0.0);
+    g_signal_emit_by_name(cw->btn_run, "clicked");
+    for (int i = 0; i < 400 && cw->is_running; i++) {
+        process_pending_events();
+        g_usleep(5000);
+    }
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), TRUE);
+    process_pending_events();
+
     int conc_min_w = 0, conc_nat_w = 0, cwin_min_w = 0, cwin_nat_w = 0;
+    int conc_min_h = 0, conc_nat_h = 0, cwin_min_h = 0, cwin_nat_h = 0;
     gtk_widget_measure(conc_page, GTK_ORIENTATION_HORIZONTAL, -1, &conc_min_w, &conc_nat_w, NULL, NULL);
     gtk_widget_measure(win, GTK_ORIENTATION_HORIZONTAL, -1, &cwin_min_w, &cwin_nat_w, NULL, NULL);
+    gtk_widget_measure(conc_page, GTK_ORIENTATION_VERTICAL, def_win_w, &conc_min_h, &conc_nat_h, NULL, NULL);
+    gtk_widget_measure(win, GTK_ORIENTATION_VERTICAL, def_win_w, &cwin_min_h, &cwin_nat_h, NULL, NULL);
     int cwin_real_w = gtk_widget_get_width(win);
+    int cwin_real_h = gtk_widget_get_height(win);
     if (conc_min_w > def_win_w || cwin_min_w > def_win_w || cwin_real_w > 1280) {
         fprintf(stderr, "FAIL: Concurrency Lab exceeds default width (%d res): conc_min=%d, win_min=%d, win_w=%d, def=%d.\n",
                 BANKER_MAX_RES, conc_min_w, cwin_min_w, cwin_real_w, def_win_w);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+    if (conc_min_h > def_win_h || cwin_min_h > def_win_h || cwin_real_h > 800) {
+        fprintf(stderr, "FAIL: Concurrency Lab exceeds default height (%d res, pair open): conc_min_h=%d, win_min_h=%d, win_h=%d, def=%d.\n",
+                BANKER_MAX_RES, conc_min_h, cwin_min_h, cwin_real_h, def_win_h);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    int list_min_h = 0, list_nat_h = 0;
+    gtk_widget_measure(cw->list_scrolled, GTK_ORIENTATION_VERTICAL, def_win_w, &list_min_h, &list_nat_h, NULL, NULL);
+    int list_real_h = gtk_widget_get_height(cw->list_scrolled);
+    if (!gtk_widget_get_visible(cw->list_scrolled) || list_min_h < 240 || list_real_h < 240) {
+        fprintf(stderr, "FAIL: Concurrency Lab event list height unusable at %d res (visible=%d min_h=%d real_h=%d).\n",
+                BANKER_MAX_RES, gtk_widget_get_visible(cw->list_scrolled), list_min_h, list_real_h);
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
+    GtkAdjustment *conc_vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(cw->outer_scrolled));
+    if (conc_vadj && gtk_adjustment_get_upper(conc_vadj) > gtk_adjustment_get_page_size(conc_vadj) + 1.0) {
+        double target = gtk_adjustment_get_upper(conc_vadj) - gtk_adjustment_get_page_size(conc_vadj);
+        gtk_adjustment_set_value(conc_vadj, target);
+        process_pending_events();
+        if (gtk_adjustment_get_value(conc_vadj) <= 0.0) {
+            fprintf(stderr, "FAIL: Concurrency Lab outer_scrolled failed to scroll toward event list.\n");
+            gtk_window_destroy(GTK_WINDOW(win));
+            g_object_unref(app);
+            return 1;
+        }
+    }
+
+    guint n_conc_events = g_list_model_get_n_items(G_LIST_MODEL(cw->store));
+    if (n_conc_events < 60 || cw->setup_row_count <= 0 || cw->setup_row_count >= (int)n_conc_events) {
+        fprintf(stderr, "FAIL: Concurrency Lab event list not virtualized cleanly (items=%u, setup_rows=%d).\n",
+                n_conc_events, cw->setup_row_count);
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;

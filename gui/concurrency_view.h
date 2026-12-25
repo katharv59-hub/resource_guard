@@ -19,6 +19,7 @@ typedef struct {
 struct ConcurrencyWidgets {
     GuiModel             *model;
     GtkWidget            *window;
+    GtkWidget            *outer_scrolled;
     GtkWidget            *page_box;
     ConcurrencyViewToken *view_token;
 

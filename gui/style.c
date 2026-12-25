@@ -369,6 +369,10 @@ static const char *GUI_STYLE_CSS_PART2 =
 "    background-color: transparent;\n"
 "    padding: 0;\n"
 "    margin: 0;\n"
+"}\n"
+"\n"
+".card.metric-tile {\n"
+"    padding: 8px 12px;\n"
 "}\n";
 
 static bool s_style_initialized = false;

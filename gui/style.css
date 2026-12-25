@@ -360,3 +360,7 @@ listview.history-list > row {
     padding: 0;
     margin: 0;
 }
+
+.card.metric-tile {
+    padding: 8px 12px;
+}
