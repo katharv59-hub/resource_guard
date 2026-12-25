@@ -404,7 +404,7 @@ make gui                    # builds resourceguard_gui (requires GTK 4.16+)
 make test_gui               # runs --smoke-test under Xvfb
 ```
 
-Demo & benchmark flags for `resourceguard_gui`: `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--demo-history`, `--demo-concurrency`, `--benchmark`, `--bench-history` (under Xvfb or desktop display).
+Demo & benchmark flags for `resourceguard_gui`: `--demo-1d-spectrum`, `--demo-2d`, `--demo-slice`, `--demo-history`, `--demo-concurrency`, `--demo-concurrency-8res`, `--benchmark`, `--bench-history` (under Xvfb or desktop display).
 
 The Makefile is in the repository root. Its recipe lines use real TAB characters; if you copy a Makefile from
 somewhere and `make` says "missing separator", that is why.

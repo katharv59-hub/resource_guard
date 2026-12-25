@@ -89,6 +89,36 @@ static void on_activate(GApplication *app, gpointer user_data) {
             gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), TRUE);
             g_signal_emit_by_name(cw->btn_run, "clicked");
         }
+    } else if (g_object_get_data(G_OBJECT(app), "demo-concurrency-8res")) {
+        GuiModel *model = gui_window_get_model(win);
+        if (model) {
+            gui_model_init_draft_from_current(model);
+            gui_model_set_draft_dimensions(model, 2, BANKER_MAX_RES);
+            for (int r = 0; r < BANKER_MAX_RES; r++) {
+                gui_model_set_draft_total(model, r, 4);
+                gui_model_set_draft_alloc(model, 0, r, 0);
+                gui_model_set_draft_max(model, 0, r, 3);
+                gui_model_set_draft_alloc(model, 1, r, 0);
+                gui_model_set_draft_max(model, 1, r, 3);
+            }
+            gui_model_auto_calculate_draft_available(model);
+            gui_model_commit_draft(model);
+        }
+        gui_window_switch_to_page(win, "concurrency");
+        GtkWidget *stack = gui_window_get_stack(win);
+        GtkWidget *conc_page = stack ? gtk_stack_get_child_by_name(GTK_STACK(stack), "concurrency") : NULL;
+        ConcurrencyWidgets *cw = gui_concurrency_view_get_widgets(conc_page);
+        if (cw) {
+            gtk_drop_down_set_selected(GTK_DROP_DOWN(cw->dropdown_mode), 1);
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), TRUE);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_pid_a), 0.0);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_pid_b), 1.0);
+            for (int r = 0; r < BANKER_MAX_RES; r++) {
+                if (cw->spin_req_a[r]) gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_a[r]), 3.0);
+                if (cw->spin_req_b[r]) gtk_spin_button_set_value(GTK_SPIN_BUTTON(cw->spin_req_b[r]), 3.0);
+            }
+            g_signal_emit_by_name(cw->btn_run, "clicked");
+        }
     }
     gtk_window_present(GTK_WINDOW(win));
 }
