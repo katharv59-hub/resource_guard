@@ -2662,9 +2662,10 @@ int gui_smoke_test_main(int argc, char *argv[]) {
         g_usleep(5000);
     }
     process_pending_events();
+    /* GTK4 GtkListView pools a bounded ~200-widget window around the viewport regardless of item count */
     if (hw->sync_count != syncs_before_hidden + 1 || hw->needs_refresh ||
         hw->total_event_count != GUI_HISTORY_CAPACITY ||
-        hw->setup_row_count <= 0 || hw->setup_row_count >= 80) {
+        hw->setup_row_count <= 0 || hw->setup_row_count >= 250) {
         fprintf(stderr, "FAIL: GtkListView virtualization check failed at 500 events (total=%d, setup_rows=%d, syncs=%lu).\n",
                 hw->total_event_count, hw->setup_row_count, (unsigned long)hw->sync_count);
         gtk_window_destroy(GTK_WINDOW(win));

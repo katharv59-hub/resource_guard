@@ -181,11 +181,7 @@ static void on_factory_setup(GtkSignalListItemFactory *factory,
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_add_css_class(row, "card");
 
-    GtkWidget *top_flow = gtk_flow_box_new();
-    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(top_flow), GTK_SELECTION_NONE);
-    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(top_flow), 6);
-    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(top_flow), 8);
-    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(top_flow), 6);
+    GtkWidget *top_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 
     HistoryRowWidgets *rw = g_new0(HistoryRowWidgets, 1);
     rw->badge_seq    = make_badge("", "badge-muted");
@@ -195,13 +191,13 @@ static void on_factory_setup(GtkSignalListItemFactory *factory,
     rw->badge_ver    = make_badge("", "badge-muted");
     rw->label_detail = make_wrapped_label("", "card-body");
 
-    gtk_flow_box_insert(GTK_FLOW_BOX(top_flow), rw->badge_seq, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(top_flow), rw->badge_ts, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(top_flow), rw->badge_type, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(top_flow), rw->badge_result, -1);
-    gtk_flow_box_insert(GTK_FLOW_BOX(top_flow), rw->badge_ver, -1);
+    gtk_box_append(GTK_BOX(top_bar), rw->badge_seq);
+    gtk_box_append(GTK_BOX(top_bar), rw->badge_ts);
+    gtk_box_append(GTK_BOX(top_bar), rw->badge_type);
+    gtk_box_append(GTK_BOX(top_bar), rw->badge_result);
+    gtk_box_append(GTK_BOX(top_bar), rw->badge_ver);
 
-    gtk_box_append(GTK_BOX(row), top_flow);
+    gtk_box_append(GTK_BOX(row), top_bar);
     gtk_box_append(GTK_BOX(row), rw->label_detail);
 
     g_object_set_data_full(G_OBJECT(row), "history_row_widgets", rw, g_free);
