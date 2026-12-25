@@ -361,26 +361,51 @@ static void concurrency_update_controls(ConcurrencyWidgets *w) {
                        toctou_mode ? "Mode: Split TOCTOU" : "Mode: Safe Mutex");
 
     if (w->is_running) {
+        gtk_widget_remove_css_class(w->badge_status, "badge-emerald");
+        gtk_widget_remove_css_class(w->badge_status, "badge-rose");
+        gtk_widget_add_css_class(w->badge_status, "badge-amber");
         gtk_label_set_text(GTK_LABEL(w->badge_status), "RUNNING");
         gtk_widget_set_visible(w->banner_prereq, TRUE);
         gtk_label_set_text(GTK_LABEL(w->banner_prereq),
                            "Simulation is executing in a background worker task...");
     } else if (!loaded) {
+        gtk_widget_remove_css_class(w->badge_status, "badge-emerald");
+        gtk_widget_remove_css_class(w->badge_status, "badge-amber");
+        gtk_widget_add_css_class(w->badge_status, "badge-rose");
         gtk_label_set_text(GTK_LABEL(w->badge_status), "NO SCENARIO");
         gtk_widget_set_visible(w->banner_prereq, TRUE);
         gtk_label_set_text(GTK_LABEL(w->banner_prereq),
                            "Run disabled: no scenario is currently loaded.");
     } else if (has_draft) {
+        gtk_widget_remove_css_class(w->badge_status, "badge-emerald");
+        gtk_widget_remove_css_class(w->badge_status, "badge-rose");
+        gtk_widget_add_css_class(w->badge_status, "badge-amber");
         gtk_label_set_text(GTK_LABEL(w->badge_status), "UNCOMMITTED DRAFT");
         gtk_widget_set_visible(w->banner_prereq, TRUE);
         gtk_label_set_text(GTK_LABEL(w->banner_prereq),
                            "Run disabled: commit or discard your draft on System Resources first.");
     } else if (!safe) {
+        gtk_widget_remove_css_class(w->badge_status, "badge-emerald");
+        gtk_widget_remove_css_class(w->badge_status, "badge-amber");
+        gtk_widget_add_css_class(w->badge_status, "badge-rose");
         gtk_label_set_text(GTK_LABEL(w->badge_status), "UNSAFE STATE");
         gtk_widget_set_visible(w->banner_prereq, TRUE);
         gtk_label_set_text(GTK_LABEL(w->banner_prereq),
                            "Run disabled: current committed state is already unsafe.");
+    } else if (w->has_last_result && w->last_result_summary.ok &&
+               (w->last_result_summary.results.invariant_violations > 0 ||
+                w->last_result_summary.results.unsafe_states_observed > 0)) {
+        gtk_widget_remove_css_class(w->badge_status, "badge-emerald");
+        gtk_widget_remove_css_class(w->badge_status, "badge-amber");
+        gtk_widget_add_css_class(w->badge_status, "badge-rose");
+        gtk_label_set_text(GTK_LABEL(w->badge_status),
+                           (w->last_result_summary.results.invariant_violations > 0)
+                           ? "VIOLATION DETECTED" : "UNSAFE OBSERVED");
+        gtk_widget_set_visible(w->banner_prereq, FALSE);
     } else {
+        gtk_widget_remove_css_class(w->badge_status, "badge-rose");
+        gtk_widget_remove_css_class(w->badge_status, "badge-amber");
+        gtk_widget_add_css_class(w->badge_status, "badge-emerald");
         gtk_label_set_text(GTK_LABEL(w->badge_status), "READY");
         gtk_widget_set_visible(w->banner_prereq, FALSE);
     }
@@ -428,10 +453,17 @@ static void concurrency_apply_result_to_ui(ConcurrencyWidgets *w, const LabRunRe
 
     if (!res->results.final_state_valid) {
         gtk_label_set_text(GTK_LABEL(w->label_final_state), "INVALID");
+        gtk_widget_remove_css_class(w->label_final_state, "badge-emerald");
+        gtk_widget_add_css_class(w->label_final_state, "badge-rose");
     } else if (!res->results.final_state_safe) {
         gtk_label_set_text(GTK_LABEL(w->label_final_state), "VALID (UNSAFE)");
+        gtk_widget_remove_css_class(w->label_final_state, "badge-rose");
+        gtk_widget_add_css_class(w->label_final_state, "badge-amber");
     } else {
         gtk_label_set_text(GTK_LABEL(w->label_final_state), "VALID & SAFE");
+        gtk_widget_remove_css_class(w->label_final_state, "badge-rose");
+        gtk_widget_remove_css_class(w->label_final_state, "badge-amber");
+        gtk_widget_add_css_class(w->label_final_state, "badge-emerald");
     }
 
     if (w->store) {
