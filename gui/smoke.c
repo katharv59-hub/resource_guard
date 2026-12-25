@@ -2864,6 +2864,14 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     }
     process_pending_events();
 
+    if (!gtk_widget_get_visible(cw->banner_stale) ||
+        !strstr(gtk_label_get_text(GTK_LABEL(cw->banner_stale)), "earlier system state")) {
+        fprintf(stderr, "FAIL: Earlier-state banner should appear when state changes after a run.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
+
     /* Verify exact pair input count after resource count change (3 -> 8) */
     int cnt_a_8 = count_flow_box_children(cw->flow_req_a);
     int cnt_b_8 = count_flow_box_children(cw->flow_req_b);
@@ -2889,6 +2897,13 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     }
     gtk_check_button_set_active(GTK_CHECK_BUTTON(cw->check_toctou_pair), TRUE);
     process_pending_events();
+
+    if (gtk_widget_get_visible(cw->banner_stale)) {
+        fprintf(stderr, "FAIL: Earlier-state banner should hide after a fresh run at current state.\n");
+        gtk_window_destroy(GTK_WINDOW(win));
+        g_object_unref(app);
+        return 1;
+    }
 
     int conc_min_w = 0, conc_nat_w = 0, cwin_min_w = 0, cwin_nat_w = 0;
     int conc_min_h = 0, conc_nat_h = 0, cwin_min_h = 0, cwin_nat_h = 0;

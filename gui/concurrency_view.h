@@ -28,6 +28,7 @@ struct ConcurrencyWidgets {
     GtkWidget *badge_status;
     GtkWidget *banner_prereq;
     GtkWidget *banner_error;
+    GtkWidget *banner_stale;
 
     /* Config controls */
     GtkWidget *dropdown_mode;
@@ -68,11 +69,13 @@ struct ConcurrencyWidgets {
 
     bool       is_running;
     bool       has_last_result;
+    bool       has_shown_results;
     bool       updating_ui;
     int        configured_procs;
     int        configured_res;
     int        setup_row_count;
     int        bound_row_count;
+    uint64_t   last_result_state_version;
     LabRunResult last_result_summary; /* Summary counters only (events live in store) */
 };
 

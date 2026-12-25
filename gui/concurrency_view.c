@@ -42,6 +42,7 @@ typedef struct {
     LabRunRequest req;
     LabRunResult  res;
     GApplication *app;
+    uint64_t      state_version;
     bool          held;
 } LabTaskData;
 
@@ -410,9 +411,33 @@ static void concurrency_update_controls(ConcurrencyWidgets *w) {
         gtk_label_set_text(GTK_LABEL(w->badge_status), "READY");
         gtk_widget_set_visible(w->banner_prereq, FALSE);
     }
+
+    bool stale_results = w->has_shown_results &&
+        (!loaded || w->model->state_version != w->last_result_state_version);
+    if (w->banner_stale) {
+        if (stale_results) {
+            char sbuf[160];
+            if (loaded) {
+                snprintf(sbuf, sizeof(sbuf),
+                         "Results shown are from an earlier system state (v%lu; current state is v%lu). Re-run to refresh.",
+                         (unsigned long)w->last_result_state_version,
+                         (unsigned long)w->model->state_version);
+            } else {
+                snprintf(sbuf, sizeof(sbuf),
+                         "Results shown are from an earlier system state (v%lu; no scenario currently loaded).",
+                         (unsigned long)w->last_result_state_version);
+            }
+            gtk_label_set_text(GTK_LABEL(w->banner_stale), sbuf);
+            gtk_widget_set_visible(w->banner_stale, TRUE);
+        } else {
+            gtk_widget_set_visible(w->banner_stale, FALSE);
+        }
+    }
 }
 
-static void concurrency_apply_result_to_ui(ConcurrencyWidgets *w, const LabRunResult *res) {
+static void concurrency_apply_result_to_ui(ConcurrencyWidgets *w,
+                                         const LabRunResult *res,
+                                         uint64_t state_version) {
     if (!w || !res) return;
     w->has_last_result = true;
     w->last_result_summary.ok               = res->ok;
@@ -428,6 +453,8 @@ static void concurrency_apply_result_to_ui(ConcurrencyWidgets *w, const LabRunRe
         return;
     }
 
+    w->has_shown_results = true;
+    w->last_result_state_version = state_version;
     gtk_widget_set_visible(w->banner_error, FALSE);
 
     char buf[64];
@@ -521,7 +548,7 @@ static void on_lab_task_completed(GObject *source_object,
     if (tok && tok->widgets && td) {
         ConcurrencyWidgets *w = tok->widgets;
         w->is_running = false;
-        concurrency_apply_result_to_ui(w, &td->res);
+        concurrency_apply_result_to_ui(w, &td->res, td->state_version);
         concurrency_update_controls(w);
     }
 
@@ -586,6 +613,7 @@ static void on_run_clicked(GtkWidget *btn, gpointer user_data) {
 
     LabTaskData *td = g_new0(LabTaskData, 1);
     td->req = req;
+    td->state_version = w->model->state_version;
 
     GApplication *app = NULL;
     if (w->window && GTK_IS_APPLICATION_WINDOW(w->window)) {
@@ -811,6 +839,10 @@ GtkWidget *gui_page_concurrency_create(GuiModel *model, GtkWidget *window) {
     gtk_box_append(GTK_BOX(ctrl_card), w->banner_error);
 
     gtk_box_append(GTK_BOX(page_box), ctrl_card);
+
+    w->banner_stale = make_wrapped_label("", "warning-banner");
+    gtk_widget_set_visible(w->banner_stale, FALSE);
+    gtk_box_append(GTK_BOX(page_box), w->banner_stale);
 
     /* 2. Aggregate Telemetry Tiles (Invalid & Unsafe separated) */
     GtkWidget *metrics_flow = gtk_flow_box_new();
