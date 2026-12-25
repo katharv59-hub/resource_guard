@@ -920,6 +920,59 @@ static void test_toctou_pair_api(void) {
 }
 
 /* ================================================================== */
+/*  Test 16 — Safe mode: per-grant/release invariant verification      */
+/* ================================================================== */
+
+static void test_safe_grant_and_release_invariant_checks(void) {
+    BankerState demo;
+    init_demo(&demo);
+
+    /* Case A: 100% probabilistic release + grants */
+    ThreadSimConfig cfg_rel = {
+        .active_processes = 5, .requests_per_process = 60,
+        .seed = 0xCAFEBABEULL, .think_time_us = 0, .gap_time_us = 0,
+        .release_pct = 100
+    };
+    ThreadSim *sim_a = tsim_create(&demo, &cfg_rel, TSIM_MODE_SAFE);
+    CHECK(sim_a != NULL);
+    CHECK(tsim_run(sim_a) == true);
+
+    ThreadSimResults ra = tsim_results(sim_a);
+    CHECK(ra.granted > 0);
+    CHECK(ra.releases > 0);
+    CHECK(ra.invariant_violations == 0);
+    CHECK(ra.unsafe_states_observed == 0);
+    CHECK(ra.final_state_valid && ra.final_state_safe);
+    for (int k = 0; k < tsim_event_count(sim_a); k++) {
+        const ThreadSimEvent *ev = tsim_event_at(sim_a, k);
+        CHECK(ev->type != TSIM_VIOLATION_INVALID);
+        CHECK(ev->type != TSIM_VIOLATION_UNSAFE);
+    }
+    tsim_destroy(sim_a);
+
+    /* Case B: 0% probabilistic release (exercises zero-Need & completion releases) */
+    ThreadSimConfig cfg_zero = {
+        .active_processes = 5, .requests_per_process = 60,
+        .seed = 0xFEEDFACEULL, .think_time_us = 0, .gap_time_us = 0,
+        .release_pct = 0
+    };
+    ThreadSim *sim_b = tsim_create(&demo, &cfg_zero, TSIM_MODE_SAFE);
+    CHECK(sim_b != NULL);
+    CHECK(tsim_run(sim_b) == true);
+
+    ThreadSimResults rb = tsim_results(sim_b);
+    CHECK(rb.granted > 0);
+    CHECK(rb.releases > 0);
+    CHECK(rb.invariant_violations == 0);
+    CHECK(rb.unsafe_states_observed == 0);
+    CHECK(rb.final_state_valid && rb.final_state_safe);
+    tsim_destroy(sim_b);
+
+    printf("  safe grant/release invariant checks: A(%d grants, %d rel) B(%d grants, %d rel), 0 violations\n",
+           ra.granted, ra.releases, rb.granted, rb.releases);
+}
+
+/* ================================================================== */
 /*  main                                                               */
 /* ================================================================== */
 
@@ -939,6 +992,7 @@ int main(void) {
     test_toctou_deterministic();
     test_toctou_via_api();
     test_toctou_pair_api();
+    test_safe_grant_and_release_invariant_checks();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

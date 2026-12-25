@@ -304,12 +304,37 @@ static bool gen_release(const BankerState *s, int pid, uint64_t *rng,
  * Because banker_request() runs entirely under the mutex, the system
  * invariants (conservation, safety) can NEVER be violated. */
 
+static void check_invariants_locked(const BankerState *s,
+                                    int *violations, int *unsafe_seen,
+                                    bool *out_violated, bool *out_unsafe) {
+    *out_violated = false;
+    *out_unsafe   = false;
+    if (banker_validate(s, NULL, NULL) != BANKER_OK) {
+        (*violations)++;
+        *out_violated = true;
+    } else if (!banker_is_safe(s, NULL, NULL, NULL)) {
+        (*unsafe_seen)++;
+        *out_unsafe = true;
+    }
+}
+
+static void log_invariant_violation(ThreadSim *sim, int pid,
+                                    const int *vec, const int *avail,
+                                    bool violated, bool unsafe_det) {
+    if (violated) {
+        log_event(sim, pid, TSIM_VIOLATION_INVALID, vec, avail);
+    } else if (unsafe_det) {
+        log_event(sim, pid, TSIM_VIOLATION_UNSAFE, vec, avail);
+    }
+}
+
 static void *worker_safe(void *arg) {
     WorkerCtx *ctx = arg;
     ThreadSim *sim = ctx->sim;
     int pid = ctx->pid;
     int m = sim->initial.m;
     int requests = 0, granted = 0, denied = 0, waited = 0, releases = 0;
+    int violations = 0, unsafe_seen = 0;
 
     log_event(sim, pid, TSIM_THREAD_START, NULL, NULL);
 
@@ -320,6 +345,7 @@ static void *worker_safe(void *arg) {
         int avail_before[BANKER_MAX_RES];
         int avail_after[BANKER_MAX_RES];
         RequestResult r;
+        bool grant_violated = false, grant_unsafe = false;
 
         pthread_mutex_lock(&sim->state_mtx);
 
@@ -327,16 +353,22 @@ static void *worker_safe(void *arg) {
             /* Need is zero — release everything and retry. */
             int rel[BANKER_MAX_RES];
             bool did_rel = false;
+            bool rel_violated = false, rel_unsafe = false;
             if (gen_release(&sim->state, pid, &ctx->rng, rel)) {
                 banker_release(&sim->state, pid, rel);
                 releases++;
                 memcpy(avail_after, sim->state.available,
                        (size_t)m * sizeof(int));
                 did_rel = true;
+                check_invariants_locked(&sim->state, &violations, &unsafe_seen,
+                                        &rel_violated, &rel_unsafe);
             }
             pthread_mutex_unlock(&sim->state_mtx);
-            if (did_rel)
+            if (did_rel) {
                 log_event(sim, pid, TSIM_RELEASE, rel, avail_after);
+                log_invariant_violation(sim, pid, rel, avail_after,
+                                        rel_violated, rel_unsafe);
+            }
             continue;
         }
 
@@ -349,7 +381,11 @@ static void *worker_safe(void *arg) {
         memcpy(avail_after, sim->state.available,
                (size_t)m * sizeof(int));
 
-        if (r == REQ_GRANTED)        granted++;
+        if (r == REQ_GRANTED) {
+            granted++;
+            check_invariants_locked(&sim->state, &violations, &unsafe_seen,
+                                    &grant_violated, &grant_unsafe);
+        }
         else if (r == REQ_DENIED_UNSAFE) denied++;
         else if (r == REQ_WAIT_UNAVAILABLE) waited++;
 
@@ -358,9 +394,11 @@ static void *worker_safe(void *arg) {
         /* Log events OUTSIDE the state lock. */
         log_event(sim, pid, TSIM_REQUEST, req, avail_before);
 
-        if (r == REQ_GRANTED)
+        if (r == REQ_GRANTED) {
             log_event(sim, pid, TSIM_GRANTED, req, avail_after);
-        else if (r == REQ_DENIED_UNSAFE)
+            log_invariant_violation(sim, pid, req, avail_after,
+                                    grant_violated, grant_unsafe);
+        } else if (r == REQ_DENIED_UNSAFE)
             log_event(sim, pid, TSIM_DENIED_UNSAFE, req, avail_after);
         else if (r == REQ_WAIT_UNAVAILABLE)
             log_event(sim, pid, TSIM_DENIED_WAIT, req, avail_after);
@@ -371,6 +409,7 @@ static void *worker_safe(void *arg) {
             int rel[BANKER_MAX_RES];
             int avail_rel[BANKER_MAX_RES];
             bool did_rel = false;
+            bool rel_violated = false, rel_unsafe = false;
 
             pthread_mutex_lock(&sim->state_mtx);
             if (gen_release(&sim->state, pid, &ctx->rng, rel)) {
@@ -379,11 +418,16 @@ static void *worker_safe(void *arg) {
                 memcpy(avail_rel, sim->state.available,
                        (size_t)m * sizeof(int));
                 did_rel = true;
+                check_invariants_locked(&sim->state, &violations, &unsafe_seen,
+                                        &rel_violated, &rel_unsafe);
             }
             pthread_mutex_unlock(&sim->state_mtx);
 
-            if (did_rel)
+            if (did_rel) {
                 log_event(sim, pid, TSIM_RELEASE, rel, avail_rel);
+                log_invariant_violation(sim, pid, rel, avail_rel,
+                                        rel_violated, rel_unsafe);
+            }
         }
     }
 
@@ -392,6 +436,7 @@ static void *worker_safe(void *arg) {
         int rel_final[BANKER_MAX_RES];
         int avail_final[BANKER_MAX_RES];
         bool holds = false;
+        bool final_violated = false, final_unsafe = false;
 
         pthread_mutex_lock(&sim->state_mtx);
         for (int j = 0; j < m; j++) {
@@ -403,21 +448,28 @@ static void *worker_safe(void *arg) {
             releases++;
             memcpy(avail_final, sim->state.available,
                    (size_t)m * sizeof(int));
+            check_invariants_locked(&sim->state, &violations, &unsafe_seen,
+                                    &final_violated, &final_unsafe);
         }
         pthread_mutex_unlock(&sim->state_mtx);
 
-        if (holds)
+        if (holds) {
             log_event(sim, pid, TSIM_RELEASE, rel_final, avail_final);
+            log_invariant_violation(sim, pid, rel_final, avail_final,
+                                    final_violated, final_unsafe);
+        }
     }
 
     log_event(sim, pid, TSIM_THREAD_END, NULL, NULL);
 
     pthread_mutex_lock(&sim->res_mtx);
-    sim->results.total_requests += requests;
-    sim->results.granted        += granted;
-    sim->results.denied_unsafe  += denied;
-    sim->results.denied_wait    += waited;
-    sim->results.releases       += releases;
+    sim->results.total_requests         += requests;
+    sim->results.granted                += granted;
+    sim->results.denied_unsafe          += denied;
+    sim->results.denied_wait            += waited;
+    sim->results.releases               += releases;
+    sim->results.invariant_violations   += violations;
+    sim->results.unsafe_states_observed += unsafe_seen;
     pthread_mutex_unlock(&sim->res_mtx);
 
     return NULL;
