@@ -58,8 +58,12 @@
     - Preserves `m->observers` silence on denied/waiting/invalid requests while notifying a separate `history_observers` list on every recorded event and `gui_model_clear_history()`.
 12. **M7.1 Event History Page (`gui/history_view.h`, `gui/history_view.c`, `gui/window.c`, `gui/smoke.c`, `gui/app.c`, `gui/main.c`)**:
     - Replaces the Milestone 7 Event History placeholder with a newest-first audit log supporting result filtering (`All`, `Granted`, `Denied (Unsafe)`, `Waiting (Unavailable)`, `Invalid / Failed`, `Loaded / Committed`), `Clear History` button, explicit empty states, and no disk export/saving.
-    - Refreshes on `"map"` and via `history_observers` so denied/waiting/invalid requests update the page immediately even when state observers are not notified; uses `GtkFlowBox` and wrapped labels to fit the default window width with `8` resources (`BANKER_MAX_RES`).
-    - Follows the page observer/teardown pattern (`destroy` + `g_object_set_data_full` cleanup) and adds `--demo-history`, `CHECK 15` (denied live updates, filter, clear, 8-resource width), `CHECK 16` (removal/recreation/observer disposal), and CI `gtk4-history-screenshot`.
+    - Uses `GtkListView` + `GListStore` + `GtkCustomFilter` + `GtkFilterListModel` + `GtkNoSelection` + `GtkSignalListItemFactory` so GTK4 allocates only a bounded viewport/pool widget window (`205` pooled rows vs `500` cards) with lightweight horizontal `GtkBox` badges and wrapped detail text, fitting the default window with `8` resources (`BANKER_MAX_RES`).
+    - Checks `gtk_widget_get_mapped(page_box)` and `gtk_stack_get_visible_child(stack) == page_box` (`notify::visible-child` + `map`) so requests arriving while the Event History tab is hidden defer refresh (`needs_refresh = true`) without building/rebuilding until the page is opened, and uses incremental `O(k)` splice prepends when live.
+    - Follows the page observer/teardown pattern (`destroy` on `page_box`, `list_view`, `hooked_stack` + `g_object_set_data_full` cleanup) and adds `--demo-history`, `--bench-history`, `CHECK 15` (denied live updates, filter, clear, hidden deferral, bounded rows at 500 events, 8-resource width), `CHECK 16` (removal/recreation/observer disposal), and CI `gtk4-history-screenshot`.
+13. **M7.1 Readability (`gui/history_view.c`, commit `d6cf419`)**:
+    - Eliminates duplicated outcome phrasing in row detail lines (single concise explanation paired with the top result badge).
+    - Formats event timestamps in local wall-clock time (`localtime_r` / `localtime` -> `HH:MM:SS.mmm`) instead of UTC.
 
 ---
 
@@ -67,7 +71,7 @@
 
 - **M6 Phase 4 (`M6.4.1`–`M6.4.7`)**: Fast-forward merged into `main` at `837b480` (CI green on `main` run `51659109019`).
 - `gui/model.[ch]` + `tests/test_model.c` (`TEST 1`–`35`): 500-event ring buffer, all event types, value copies, overflow, clearing, and isolated history-observer notifications on denied/waiting/invalid requests.
-- `gui/history_view.[ch]`, `gui/pages.[ch]`, `gui/window.c`, `gui/main.c`, `gui/app.c`, `gui/smoke.c` (`CHECK 15` & `CHECK 16`), `Makefile`, and `.github/workflows/ci.yml` (`--demo-history` capture, validation, and `gtk4-history-screenshot` artifact).
+- `gui/history_view.[ch]`, `gui/pages.[ch]`, `gui/window.c`, `gui/style.[c/css]`, `gui/main.c`, `gui/app.c`, `gui/smoke.c` (`CHECK 15` & `CHECK 16`), `Makefile`, and `.github/workflows/ci.yml` (`--demo-history`, `--bench-history`, validation, and `gtk4-history-screenshot` artifact).
 
 ---
 
@@ -100,6 +104,19 @@
   - `2D 10,000 (100x100)`: pure C collect `0.307 ms` (GTK `0.323 ms`), draw `1.008 ms`, `2,522 B`
   - `1D 100,000`: pure C collect `2.936 ms` (GTK `3.148 ms`), draw `0.158 ms`, `13,772 B`
   - `2D 100,000 (100x1000)`: pure C collect `3.120 ms` (GTK `3.148 ms`), draw `1.016 ms`, `13,772 B`
+
+### M7.1 500-Event History UI Benchmark (`ubuntu-26.04`, GTK `4.22.4`, `./resourceguard_gui --bench-history`)
+
+Measured across 2 warm-up + 10 recorded iterations per case at 500 stored events (target `< 50 ms`):
+
+| Operation (500 events) | Before (`6bf612e`, Run `51742789829`) Avg / Max | After (`97910e8`, Run `51744200673`) Avg / Max | Target (`< 50 ms`) |
+|---|---|---|---|
+| Request with History hidden | `79.745 ms` / `81.679 ms` | `0.002 ms` / `0.003 ms` | Pass |
+| Opening History page | `221.234 ms` / `228.023 ms` | `0.151 ms` / `0.179 ms` | Pass |
+| Request with History visible | `225.364 ms` / `233.702 ms` | `0.110 ms` / `0.155 ms` | Pass |
+| Changing result filter | `205.591 ms` / `207.015 ms` | `42.567 ms` / `43.490 ms` | Pass |
+
+`GtkListView` pooled rows at `500` events: `setup_rows = 205`, `bound_rows = 205` (`< 250`).
 
 ---
 
