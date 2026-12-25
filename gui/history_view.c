@@ -304,7 +304,14 @@ static void on_factory_teardown(GtkSignalListItemFactory *factory,
 /* ------------------------------------------------------------------ */
 
 static bool history_is_shown(const HistoryWidgets *w) {
-    return w && w->page_box && gtk_widget_get_mapped(w->page_box);
+    if (!w || !w->page_box || !gtk_widget_get_mapped(w->page_box)) {
+        return false;
+    }
+    GtkWidget *parent = gtk_widget_get_parent(w->page_box);
+    if (parent && GTK_IS_STACK(parent)) {
+        return gtk_stack_get_visible_child(GTK_STACK(parent)) == w->page_box;
+    }
+    return true;
 }
 
 static void history_update_header_and_empty_state(HistoryWidgets *w) {
@@ -461,12 +468,63 @@ static void on_history_model_changed(GuiModel *m, void *user_data) {
     history_sync_and_refresh(w, true);
 }
 
+static void on_stack_visible_child(GObject *stack_obj, GParamSpec *pspec, gpointer user_data) {
+    (void)stack_obj;
+    (void)pspec;
+    HistoryWidgets *w = (HistoryWidgets *)user_data;
+    if (!w || !w->model) return;
+    if (history_is_shown(w) && w->needs_refresh) {
+        history_sync_and_refresh(w, true);
+    }
+}
+
+static void on_hooked_stack_destroy(GtkWidget *stack_widget, gpointer user_data) {
+    (void)stack_widget;
+    HistoryWidgets *w = (HistoryWidgets *)user_data;
+    if (w) {
+        w->hooked_stack = NULL;
+    }
+}
+
+static void ensure_stack_hooked(HistoryWidgets *w) {
+    if (!w || !w->page_box || w->hooked_stack) return;
+    GtkWidget *parent = gtk_widget_get_parent(w->page_box);
+    if (parent && GTK_IS_STACK(parent)) {
+        w->hooked_stack = parent;
+        g_signal_connect(parent, "notify::visible-child",
+                         G_CALLBACK(on_stack_visible_child), w);
+        g_signal_connect(parent, "destroy",
+                         G_CALLBACK(on_hooked_stack_destroy), w);
+    }
+}
+
 static void on_history_map(GtkWidget *widget, gpointer user_data) {
     (void)widget;
     HistoryWidgets *w = (HistoryWidgets *)user_data;
     if (!w || !w->model) return;
-    if (w->needs_refresh) {
+    ensure_stack_hooked(w);
+    if (history_is_shown(w) && w->needs_refresh) {
         history_sync_and_refresh(w, true);
+    }
+}
+
+static void on_list_view_destroy(GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    HistoryWidgets *w = (HistoryWidgets *)user_data;
+    if (w) {
+        w->list_view = NULL;
+    }
+}
+
+static void disconnect_external_hooks(HistoryWidgets *w) {
+    if (!w) return;
+    if (w->model) {
+        gui_model_remove_history_observer(w->model, on_history_model_changed, w);
+        w->model = NULL;
+    }
+    if (w->hooked_stack) {
+        g_signal_handlers_disconnect_by_data(w->hooked_stack, w);
+        w->hooked_stack = NULL;
     }
 }
 
@@ -474,25 +532,17 @@ static void on_history_destroy(GtkWidget *widget, gpointer user_data) {
     (void)widget;
     HistoryWidgets *w = (HistoryWidgets *)user_data;
     if (!w) return;
-    if (w->model) {
-        gui_model_remove_history_observer(w->model, on_history_model_changed, w);
-        w->model = NULL;
-    }
+    disconnect_external_hooks(w);
     if (w->filter) {
         gtk_custom_filter_set_filter_func(w->filter, NULL, NULL, NULL);
     }
-    if (w->list_view) {
-        gtk_list_view_set_model(GTK_LIST_VIEW(w->list_view), NULL);
-    }
+    w->page_box = NULL;
 }
 
 static void on_history_free(gpointer data) {
     HistoryWidgets *w = (HistoryWidgets *)data;
     if (!w) return;
-    if (w->model) {
-        gui_model_remove_history_observer(w->model, on_history_model_changed, w);
-        w->model = NULL;
-    }
+    disconnect_external_hooks(w);
     g_clear_object(&w->selection);
     g_clear_object(&w->filter_model);
     g_clear_object(&w->filter);
@@ -593,6 +643,7 @@ GtkWidget *gui_page_history_create(GuiModel *model, GtkWidget *window) {
         GTK_SELECTION_MODEL(g_object_ref(w->selection)),
         factory);
     gtk_widget_add_css_class(w->list_view, "history-list");
+    g_signal_connect(w->list_view, "destroy", G_CALLBACK(on_list_view_destroy), w);
 
     w->list_scrolled = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(w->list_scrolled),

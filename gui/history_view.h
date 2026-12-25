@@ -22,6 +22,7 @@ typedef struct {
     GuiModel  *model;
     GtkWidget *window;
     GtkWidget *page_box;
+    GtkWidget *hooked_stack;
 
     GtkWidget *dropdown_filter;
     GtkWidget *btn_clear;
