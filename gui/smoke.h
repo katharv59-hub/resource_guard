@@ -7,5 +7,6 @@
 
 int gui_smoke_test_main(int argc, char *argv[]);
 int gui_benchmark_main(int argc, char *argv[]);
+int gui_history_benchmark_main(int argc, char *argv[]);
 
 #endif /* GUI_SMOKE_H */

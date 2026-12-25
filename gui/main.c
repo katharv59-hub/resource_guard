@@ -17,6 +17,9 @@ int main(int argc, char *argv[]) {
         if (strcmp(argv[i], "--benchmark") == 0) {
             return gui_benchmark_main(argc, argv);
         }
+        if (strcmp(argv[i], "--bench-history") == 0) {
+            return gui_history_benchmark_main(argc, argv);
+        }
         if (strcmp(argv[i], "--demo-1d-spectrum") == 0) {
             demo_1d_spectrum = true;
         } else if (strcmp(argv[i], "--demo-2d") == 0) {

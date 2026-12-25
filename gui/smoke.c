@@ -2886,3 +2886,144 @@ int gui_benchmark_main(int argc, char *argv[]) {
     g_object_unref(app);
     return 0;
 }
+
+static void fill_history_to_capacity(GuiModel *model) {
+    gui_model_load_demo(model);
+    int req_unsafe[BANKER_MAX_RES] = {3, 3, 0};
+    int req_zero[BANKER_MAX_RES]   = {0, 0, 0};
+    int req_need[BANKER_MAX_RES]   = {9, 0, 0};
+    for (int i = 1; i < GUI_HISTORY_CAPACITY; i++) {
+        int kind = i % 3;
+        if (kind == 0) {
+            gui_model_submit_request(model, 4, req_unsafe, NULL);
+        } else if (kind == 1) {
+            gui_model_submit_request(model, 1, req_zero, NULL);
+        } else {
+            gui_model_submit_request(model, 1, req_need, NULL);
+        }
+    }
+}
+
+int gui_history_benchmark_main(int argc, char *argv[]) {
+    (void)argc;
+    (void)argv;
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    if (!gtk_init_check()) {
+        fprintf(stderr, "FAIL: gtk_init_check() failed for --bench-history.\n");
+        return 1;
+    }
+
+    GtkApplication *app = gui_app_new();
+    GError *err = NULL;
+    if (!g_application_register(G_APPLICATION(app), NULL, &err)) {
+        fprintf(stderr, "FAIL: g_application_register failed: %s\n", err ? err->message : "unknown");
+        if (err) g_error_free(err);
+        g_object_unref(app);
+        return 1;
+    }
+
+    GtkWidget *win = gui_window_new(app);
+    gtk_window_present(GTK_WINDOW(win));
+    for (int i = 0; i < 20; i++) {
+        process_pending_events();
+        if (gtk_widget_get_mapped(win)) break;
+        g_usleep(10000);
+    }
+
+    GtkWidget *stack = gui_window_get_stack(win);
+    GuiModel *model = gui_window_get_model(win);
+    GtkWidget *history_page = gtk_stack_get_child_by_name(GTK_STACK(stack), "history");
+    HistoryWidgets *hw = gui_history_view_get_widgets(history_page);
+
+    fill_history_to_capacity(model);
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "dashboard");
+    process_pending_events();
+
+    printf("=== ResourceGuard M7.1 History UI Benchmark (GTK %u.%u.%u, %d events) ===\n",
+           gtk_get_major_version(), gtk_get_minor_version(), gtk_get_micro_version(),
+           gui_model_get_history_count(model));
+
+    const int warmups = 2;
+    const int runs = 10;
+    int req_unsafe[BANKER_MAX_RES] = {3, 3, 0};
+
+    /* 1. Request while History page is hidden */
+    double sum_ms = 0.0, min_ms = 1e9, max_ms = 0.0;
+    for (int it = 0; it < warmups + runs; it++) {
+        gint64 t0 = g_get_monotonic_time();
+        gui_model_submit_request(model, 4, req_unsafe, NULL);
+        process_pending_events();
+        double ms = (double)(g_get_monotonic_time() - t0) / 1000.0;
+        if (it >= warmups) {
+            sum_ms += ms;
+            if (ms < min_ms) min_ms = ms;
+            if (ms > max_ms) max_ms = ms;
+        }
+    }
+    printf("HIST_BENCH hidden_request | avg=%7.3f ms | min=%7.3f ms | max=%7.3f ms\n",
+           sum_ms / runs, min_ms, max_ms);
+
+    /* 2. Opening the History page with pending event */
+    sum_ms = 0.0; min_ms = 1e9; max_ms = 0.0;
+    for (int it = 0; it < warmups + runs; it++) {
+        gtk_stack_set_visible_child_name(GTK_STACK(stack), "dashboard");
+        process_pending_events();
+        gui_model_submit_request(model, 4, req_unsafe, NULL);
+        process_pending_events();
+
+        gint64 t0 = g_get_monotonic_time();
+        gtk_stack_set_visible_child_name(GTK_STACK(stack), "history");
+        process_pending_events();
+        double ms = (double)(g_get_monotonic_time() - t0) / 1000.0;
+        if (it >= warmups) {
+            sum_ms += ms;
+            if (ms < min_ms) min_ms = ms;
+            if (ms > max_ms) max_ms = ms;
+        }
+    }
+    printf("HIST_BENCH open_page      | avg=%7.3f ms | min=%7.3f ms | max=%7.3f ms\n",
+           sum_ms / runs, min_ms, max_ms);
+
+    /* 3. Request while History page is visible */
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "history");
+    process_pending_events();
+    sum_ms = 0.0; min_ms = 1e9; max_ms = 0.0;
+    for (int it = 0; it < warmups + runs; it++) {
+        gint64 t0 = g_get_monotonic_time();
+        gui_model_submit_request(model, 4, req_unsafe, NULL);
+        process_pending_events();
+        double ms = (double)(g_get_monotonic_time() - t0) / 1000.0;
+        if (it >= warmups) {
+            sum_ms += ms;
+            if (ms < min_ms) min_ms = ms;
+            if (ms > max_ms) max_ms = ms;
+        }
+    }
+    printf("HIST_BENCH visible_request| avg=%7.3f ms | min=%7.3f ms | max=%7.3f ms\n",
+           sum_ms / runs, min_ms, max_ms);
+
+    /* 4. Changing filter on 500 events (Denied -> All Results) */
+    sum_ms = 0.0; min_ms = 1e9; max_ms = 0.0;
+    for (int it = 0; it < warmups + runs; it++) {
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(hw->dropdown_filter), HISTORY_FILTER_DENIED_UNSAFE);
+        process_pending_events();
+
+        gint64 t0 = g_get_monotonic_time();
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(hw->dropdown_filter), HISTORY_FILTER_ALL);
+        process_pending_events();
+        double ms = (double)(g_get_monotonic_time() - t0) / 1000.0;
+        if (it >= warmups) {
+            sum_ms += ms;
+            if (ms < min_ms) min_ms = ms;
+            if (ms > max_ms) max_ms = ms;
+        }
+    }
+    printf("HIST_BENCH change_filter  | avg=%7.3f ms | min=%7.3f ms | max=%7.3f ms\n",
+           sum_ms / runs, min_ms, max_ms);
+
+    gtk_window_destroy(GTK_WINDOW(win));
+    for (int i = 0; i < 10; i++) process_pending_events();
+    g_object_unref(app);
+    return 0;
+}

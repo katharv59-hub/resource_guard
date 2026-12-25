@@ -110,6 +110,12 @@ jobs:
             ./resourceguard_gui --benchmark 2>&1 | tee -a bench.log
           echo "::notice::$(cat bench.log | tr '\n' ';')"
 
+      - name: Run M7.1 History UI 500-Event Benchmark
+        run: |
+          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -s "-screen 0 1280x800x24" \
+            ./resourceguard_gui --bench-history 2>&1 | tee hist_bench.log
+          echo "::notice::$(cat hist_bench.log | tr '\n' ';')"
+
       - name: Capture Live X11 Window Screenshot
         run: |
           xvfb-run -s "-screen 0 1280x800x24" bash -c '
