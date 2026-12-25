@@ -56,7 +56,9 @@ jobs:
 
       - name: Run ThreadSanitizer tests
         if: steps.tsan_probe.outputs.supported == 'true'
-        run: make tsan
+        run: |
+          make tsan
+          make test_lab_runner_tsan
 
       - name: Probe AddressSanitizer capability
         id: asan_probe
@@ -72,9 +74,14 @@ jobs:
 
       - name: Run AddressSanitizer threading tests
         if: steps.asan_probe.outputs.supported == 'true'
-        run: make test_threads_sanitize
+        run: |
+          make test_threads_sanitize
+          make test_lab_runner_asan
 
       # ---- Application Model & State Controller (C11) ----
+
+      - name: Run Concurrency Lab Runner Tests
+        run: make test_lab_runner
 
       - name: Run Application Model Tests
         run: make test_model
