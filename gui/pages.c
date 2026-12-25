@@ -905,16 +905,3 @@ GtkWidget *gui_page_resources_create(GuiModel *model, GtkWidget *window) {
     g_object_set_data_full(G_OBJECT(scrolled), "resources_widgets", w, on_resources_free);
     return scrolled;
 }
-
-/* ------------------------------------------------------------------ */
-/*  6. Concurrency Lab Page (Placeholder - Milestone 7)                */
-/* ------------------------------------------------------------------ */
-
-GtkWidget *gui_page_concurrency_create(void) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
-    GtkWidget *card = create_card("Concurrency Lab: Multithreaded Race Simulation",
-                                  "Demonstrates race-condition vulnerability and atomic mutex protection.");
-    gtk_box_append(GTK_BOX(card), create_placeholder_banner("Live Pthread TOCTOU vs Safe Mode Runner", "Milestone 7"));
-    gtk_box_append(GTK_BOX(box), card);
-    return wrap_in_scrolled_window(box);
-}

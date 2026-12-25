@@ -12,6 +12,7 @@
 #include "request_view.h"
 #include "whynot_view.h"
 #include "history_view.h"
+#include "concurrency_view.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2683,21 +2684,22 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     gui_model_load_demo(model);
     process_pending_events();
 
-    if (model->observer_count != 5 || model->history_observer_count != 1) {
-        fprintf(stderr, "FAIL: Expected 5 state + 1 history observers, found %d + %d.\n",
+    if (model->observer_count != 6 || model->history_observer_count != 1) {
+        fprintf(stderr, "FAIL: Expected 6 state + 1 history observers, found %d + %d.\n",
                 model->observer_count, model->history_observer_count);
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
     }
 
-    /* 1. Remove Safety Analysis, Request Simulator, Why-not, and History pages from stack */
+    /* 1. Remove Safety, Simulator, Why-not, Concurrency, and History pages from stack */
     GtkWidget *cur_safety = gtk_stack_get_child_by_name(GTK_STACK(stack), "safety");
     GtkWidget *cur_sim = gtk_stack_get_child_by_name(GTK_STACK(stack), "simulator");
     GtkWidget *cur_whynot = gtk_stack_get_child_by_name(GTK_STACK(stack), "whynot");
+    GtkWidget *cur_conc = gtk_stack_get_child_by_name(GTK_STACK(stack), "concurrency");
     GtkWidget *cur_history = gtk_stack_get_child_by_name(GTK_STACK(stack), "history");
-    if (!cur_safety || !cur_sim || !cur_whynot || !cur_history) {
-        fprintf(stderr, "FAIL: Safety, Simulator, Why-not, or History page missing from stack.\n");
+    if (!cur_safety || !cur_sim || !cur_whynot || !cur_conc || !cur_history) {
+        fprintf(stderr, "FAIL: Dynamic page missing from stack.\n");
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
         return 1;
@@ -2706,6 +2708,7 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     gtk_stack_remove(GTK_STACK(stack), cur_safety);
     gtk_stack_remove(GTK_STACK(stack), cur_sim);
     gtk_stack_remove(GTK_STACK(stack), cur_whynot);
+    gtk_stack_remove(GTK_STACK(stack), cur_conc);
     gtk_stack_remove(GTK_STACK(stack), cur_history);
     process_pending_events();
 
@@ -2722,15 +2725,17 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     GtkWidget *new_safety = gui_page_safety_create(model, win);
     GtkWidget *new_sim = gui_page_simulator_create(model, win);
     GtkWidget *new_whynot = gui_page_whynot_create(model, win);
+    GtkWidget *new_conc = gui_page_concurrency_create(model, win);
     GtkWidget *new_history = gui_page_history_create(model, win);
     gtk_stack_add_titled(GTK_STACK(stack), new_safety, "safety", "Safety Analysis");
     gtk_stack_add_titled(GTK_STACK(stack), new_sim, "simulator", "Request Simulator");
     gtk_stack_add_titled(GTK_STACK(stack), new_whynot, "whynot", "Why-not Intelligence");
+    gtk_stack_add_titled(GTK_STACK(stack), new_conc, "concurrency", "Concurrency Lab");
     gtk_stack_add_titled(GTK_STACK(stack), new_history, "history", "Event History");
     process_pending_events();
 
-    if (model->observer_count != 5 || model->history_observer_count != 1) {
-        fprintf(stderr, "FAIL: Expected 5 state + 1 history observers after recreation, found %d + %d.\n",
+    if (model->observer_count != 6 || model->history_observer_count != 1) {
+        fprintf(stderr, "FAIL: Expected 6 state + 1 history observers after recreation, found %d + %d.\n",
                 model->observer_count, model->history_observer_count);
         gtk_window_destroy(GTK_WINDOW(win));
         g_object_unref(app);
