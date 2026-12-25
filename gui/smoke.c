@@ -43,10 +43,40 @@ static bool wait_for_space_view_draw(SpaceView *sv, uint64_t prev_draws) {
 
 static void fill_history_to_capacity(GuiModel *model);
 
+static gint g_smoke_critical_count = 0;
+static char g_smoke_critical_summary[512] = {0};
+
+static GLogWriterOutput smoke_log_writer(GLogLevelFlags log_level,
+                                         const GLogField *fields,
+                                         gsize n_fields,
+                                         gpointer user_data) {
+    if ((log_level & (G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_ERROR)) != 0) {
+        const char *domain = "unknown";
+        const char *msg = "(no message)";
+        for (gsize i = 0; i < n_fields; i++) {
+            if (fields[i].key && strcmp(fields[i].key, "GLIB_DOMAIN") == 0 && fields[i].value) {
+                domain = (const char *)fields[i].value;
+            } else if (fields[i].key && strcmp(fields[i].key, "MESSAGE") == 0 && fields[i].value) {
+                msg = (const char *)fields[i].value;
+            }
+        }
+        g_atomic_int_inc(&g_smoke_critical_count);
+        if (g_smoke_critical_summary[0] == '\0') {
+            snprintf(g_smoke_critical_summary, sizeof(g_smoke_critical_summary),
+                     "%s: %s", domain, msg);
+        }
+        fprintf(stderr, "SMOKE_CAPTURED_CRITICAL [%s]: %s\n", domain, msg);
+    }
+    return g_log_writer_default(log_level, fields, n_fields, user_data);
+}
+
 int gui_smoke_test_main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
     setvbuf(stdout, NULL, _IONBF, 0);
+    g_atomic_int_set(&g_smoke_critical_count, 0);
+    g_smoke_critical_summary[0] = '\0';
+    g_log_set_writer_func(smoke_log_writer, NULL, NULL);
 
     printf("\n============================================================\n");
     printf(" RESOURCEGUARD GTK4 SMOKE TEST (HEADLESS VERIFICATION)\n");
@@ -2990,6 +3020,13 @@ int gui_smoke_test_main(int argc, char *argv[]) {
     g_object_unref(app);
 
     printf("  -> OK: Dynamic page removal, recreation, mid-run window close, and complete observer cleanup verified.\n");
+
+    int crit_count = (int)g_atomic_int_get(&g_smoke_critical_count);
+    if (crit_count > 0) {
+        fprintf(stderr, "FAIL: Smoke test detected %d GTK/GLib CRITICAL/ERROR log(s); first: %s\n",
+                crit_count, g_smoke_critical_summary);
+        return 1;
+    }
 
     printf("\n============================================================\n");
     printf(" ALL 17 GTK4 INTEGRATION & SMOKE TEST ASSERTIONS PASSED SUCCESSFULLY!\n");
