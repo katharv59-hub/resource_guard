@@ -60,10 +60,10 @@ typedef struct {
 /*  Formatting & Filtering Helpers                                     */
 /* ------------------------------------------------------------------ */
 
-static void format_timestamp_utc(int64_t timestamp_us, char *out, size_t out_len) {
+static void format_timestamp_local(int64_t timestamp_us, char *out, size_t out_len) {
     if (!out || out_len == 0) return;
     if (timestamp_us <= 0) {
-        snprintf(out, out_len, "--:--:--.--- UTC");
+        snprintf(out, out_len, "--:--:--.---");
         return;
     }
 
@@ -71,19 +71,19 @@ static void format_timestamp_utc(int64_t timestamp_us, char *out, size_t out_len
     int ms = (int)((timestamp_us % 1000000LL) / 1000LL);
     if (ms < 0) ms = 0;
 
-    struct tm tm_utc;
-    memset(&tm_utc, 0, sizeof(tm_utc));
+    struct tm tm_local;
+    memset(&tm_local, 0, sizeof(tm_local));
 #if defined(_WIN32)
-    struct tm *tmp = gmtime(&secs);
+    struct tm *tmp = localtime(&secs);
     if (tmp) {
-        tm_utc = *tmp;
+        tm_local = *tmp;
     }
 #else
-    gmtime_r(&secs, &tm_utc);
+    localtime_r(&secs, &tm_local);
 #endif
 
-    snprintf(out, out_len, "%02d:%02d:%02d.%03d UTC",
-             tm_utc.tm_hour, tm_utc.tm_min, tm_utc.tm_sec, ms);
+    snprintf(out, out_len, "%02d:%02d:%02d.%03d",
+             tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec, ms);
 }
 
 static void format_vector(const int *vec, int len, char *out, size_t out_len) {
@@ -227,7 +227,7 @@ static void on_factory_bind(GtkSignalListItemFactory *factory,
     gtk_label_set_text(GTK_LABEL(rw->badge_seq), seq_buf);
 
     char ts_buf[48];
-    format_timestamp_utc(ev->timestamp_us, ts_buf, sizeof(ts_buf));
+    format_timestamp_local(ev->timestamp_us, ts_buf, sizeof(ts_buf));
     gtk_label_set_text(GTK_LABEL(rw->badge_ts), ts_buf);
 
     gtk_label_set_text(GTK_LABEL(rw->badge_type), gui_event_type_str(ev->type));
@@ -254,17 +254,45 @@ static void on_factory_bind(GtkSignalListItemFactory *factory,
     if (ev->type == GUI_EVENT_REQUEST) {
         char vec_buf[128];
         format_vector(ev->request, ev->res_count, vec_buf, sizeof(vec_buf));
+        const char *reason = NULL;
+        switch ((RequestResult)ev->raw_result) {
+            case REQ_GRANTED:
+                reason = (ev->version_after == ev->version_before)
+                         ? "No state change (zero request)"
+                         : "Allocated to process";
+                break;
+            case REQ_DENIED_UNSAFE:
+                reason = "Would leave system in an unsafe state";
+                break;
+            case REQ_WAIT_UNAVAILABLE:
+                reason = "Exceeds currently available resources";
+                break;
+            case REQ_ERR_EXCEEDS_NEED:
+                reason = "Exceeds process remaining Need";
+                break;
+            case REQ_ERR_BAD_INPUT:
+                reason = "Invalid process index or negative value";
+                break;
+            case REQ_ERR_BAD_STATE:
+                reason = (ev->detail[0] != '\0') ? ev->detail : "Invalid model state";
+                break;
+            default:
+                reason = (ev->detail[0] != '\0') ? ev->detail : "Unknown outcome";
+                break;
+        }
         snprintf(detail_buf, sizeof(detail_buf),
-                 "Process P%d | Request %s | Outcome: %s (%s)",
-                 ev->pid, vec_buf,
-                 request_result_str((RequestResult)ev->raw_result),
-                 ev->detail);
+                 "Process P%d | Request %s | %s",
+                 ev->pid, vec_buf, reason);
+    } else if (ev->result == GUI_EVENT_RES_OK) {
+        snprintf(detail_buf, sizeof(detail_buf), "%s",
+                 ev->detail[0] != '\0' ? ev->detail : gui_event_type_str(ev->type));
     } else {
-        snprintf(detail_buf, sizeof(detail_buf),
-                 "%s | Outcome: %s (%s)",
-                 gui_event_type_str(ev->type),
-                 banker_status_str((BankerStatus)ev->raw_result),
-                 ev->detail);
+        const char *status_msg = banker_status_str((BankerStatus)ev->raw_result);
+        if (ev->detail[0] != '\0' && strcmp(ev->detail, status_msg) != 0) {
+            snprintf(detail_buf, sizeof(detail_buf), "%s: %s", ev->detail, status_msg);
+        } else {
+            snprintf(detail_buf, sizeof(detail_buf), "%s", status_msg);
+        }
     }
     gtk_label_set_text(GTK_LABEL(rw->label_detail), detail_buf);
 
